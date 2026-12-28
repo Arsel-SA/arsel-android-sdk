@@ -12,8 +12,9 @@ version: additive changes ship as minor releases, and anything breaking waits fo
 
 ### Breaking changes
 
-No public function changed, so existing code builds as it is. These change what a call does. The backend
-stays compatible with every released SDK version, so nobody has to update.
+Existing code builds as it is: the only function that changed is `setPushToken`, which has a new optional
+parameter. These change what a call does. The backend stays compatible with every released SDK version, so
+nobody has to update.
 
 - **`identify()` with a different `externalId` now does a `reset()` first,** which gives a new anonymous ID
   and drops the stored email and phone number.

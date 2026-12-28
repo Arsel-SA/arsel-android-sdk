@@ -73,6 +73,12 @@ internal class PushController(
     /** Register unconditionally. */
     fun registerNow(): Job = launchGuarded("registration") { register(force = true) }
 
+    /**
+     * The same device once more, for its push address only. It names no person unless a registration is due
+     * anyway: the server would move a device the app's own backend linked to the anonymous contact.
+     */
+    fun registerAgain(): Job = launchGuarded("registration") { register(force = true, keepsContact = true) }
+
     /** Keep the push token alive on a phone nobody opens the app on. Not for somebody who opted out. */
     fun keepTokenFresh() {
         launchGuarded("token refresh scheduling") {
@@ -110,29 +116,33 @@ internal class PushController(
 
     // --- registration ---
 
-    private suspend fun register(force: Boolean) =
-        registrationMutex.withLock {
-            val deviceToken = state.pushToken ?: return@withLock
-            val device = DeviceInfo.collect(context, state.notificationPermissionRequested)
-            if (!force && !state.needsRegistration() && state.hasReportedCurrentState(device)) return@withLock
+    private suspend fun register(
+        force: Boolean,
+        keepsContact: Boolean = false,
+    ) = registrationMutex.withLock {
+        val deviceToken = state.pushToken ?: return@withLock
+        val device = DeviceInfo.collect(context, state.notificationPermissionRequested)
+        if (!force && !state.needsRegistration() && state.hasReportedCurrentState(device)) return@withLock
 
-            // Registration is the one call that cannot present a device secret: it is what mints it.
-            queue.enqueue(
-                request(
-                    "${base()}/subscriptions",
-                    PushBodies.register(
-                        state.installationId,
-                        deviceToken,
-                        state.anonymousId,
-                        device,
-                    ),
-                    dedupeKey = DEDUPE_REGISTER,
-                    authMode = AuthMode.NONE,
-                    commitHash = state.currentDeviceHash(device),
+        // Asked in here: a logout a moment ago has to be in the body, or this would replace its registration.
+        val person = state.anonymousId.takeIf { !keepsContact || state.needsRegistration() }
+        // Registration is the one call that cannot present a device secret: it is what mints it.
+        queue.enqueue(
+            request(
+                "${base()}/subscriptions",
+                PushBodies.register(
+                    state.installationId,
+                    deviceToken,
+                    person,
+                    device,
                 ),
-            )
-            log.d("register enqueued")
-        }
+                dedupeKey = DEDUPE_REGISTER,
+                authMode = AuthMode.NONE,
+                commitHash = state.currentDeviceHash(device),
+            ),
+        )
+        log.d("register enqueued")
+    }
 
     // --- device state ---
 

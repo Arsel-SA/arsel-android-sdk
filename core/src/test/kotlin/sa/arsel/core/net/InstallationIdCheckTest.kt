@@ -1,8 +1,10 @@
 package sa.arsel.core.net
 
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import sa.arsel.core.Arsel
@@ -49,6 +51,34 @@ class InstallationIdCheckTest {
     fun `nor is an installation ID after an opt-out`() {
         Registry.store.subscriptionStatus = ArselStore.STATUS_REVOKED
         assertEquals(0, registrationsAfterCheck { Arsel.setPushToken(ADDRESS, isInstallationId = true) })
+    }
+
+    @Test
+    fun `the check names no person, so the server keeps the contact the device has`() {
+        registrationsAfterCheck { Arsel.setPushToken(ADDRESS, isInstallationId = true) }
+        assertNull(personInRegistration())
+    }
+
+    @Test
+    fun `it does when a registration is due anyway`() {
+        val due =
+            listOf<() -> Unit>(
+                { Registry.store.lastRegisteredHash = null },
+                { Registry.store.deviceSecret = null },
+                { Registry.store.clearIdentity() },
+            )
+        due.forEach { change ->
+            Registry.store.lastRegisteredHash = "known"
+            Registry.store.deviceSecret = "secret"
+            change()
+            registrationsAfterCheck { Arsel.setPushToken(ADDRESS, isInstallationId = true) }
+            assertEquals(Registry.store.anonymousId, personInRegistration())
+        }
+    }
+
+    private fun personInRegistration(): String? {
+        val body = JSONObject(Registry.store.getRequests().single { it.authMode == AuthMode.NONE }.body)
+        return if (body.has("anonymousId")) body.getString("anonymousId") else null
     }
 
     private fun registrationsAfterCheck(answer: () -> Unit): Int {

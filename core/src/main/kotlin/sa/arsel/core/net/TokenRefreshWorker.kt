@@ -34,7 +34,7 @@ internal class TokenRefreshWorker(
         val isInstallationId = refresh(Registry.store, Arsel.fcmBridge) == true
         // A token the server found dead comes back as another one, which is reported. An installation ID
         // comes back the same, and only a registration makes the server send to it again.
-        if (isInstallationId && Registry.store.pushToken == before) Registry.controller.registerNow().join()
+        if (isInstallationId && Registry.store.pushToken == before) Registry.controller.registerAgain().join()
         return Result.success()
     }
 

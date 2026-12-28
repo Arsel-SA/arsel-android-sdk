@@ -290,8 +290,10 @@ internal class PushSyncWorker(
         log: ArselLog,
     ) {
         val id = UUID.randomUUID().toString()
-        val body = JSONObject(registration.body).put(PushBodies.FIELD_INSTALLATION_ID, id).toString()
-        val response = http.post(registration.path, body)
+        val body = JSONObject(registration.body).put(PushBodies.FIELD_INSTALLATION_ID, id)
+        // A new installation needs its person, also when the weekly check asked for this one.
+        if (!body.has(PushBodies.FIELD_ANONYMOUS_ID)) body.put(PushBodies.FIELD_ANONYMOUS_ID, store.anonymousId)
+        val response = http.post(registration.path, body.toString())
         if (response.result != ApiClient.Result.SUCCESS) return
         val secret = runCatching { JSONObject(response.body.orEmpty()) }.getOrNull()?.readString(FIELD_DEVICE_SECRET) ?: return
         store.adoptInstallation(id, secret, System.currentTimeMillis())

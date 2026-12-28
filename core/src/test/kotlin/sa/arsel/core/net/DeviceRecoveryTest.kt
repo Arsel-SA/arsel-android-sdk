@@ -1,7 +1,9 @@
 package sa.arsel.core.net
 
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -62,6 +64,18 @@ class DeviceRecoveryTest {
 
         assertEquals("secret-of-${store.installationId}", store.deviceSecret)
         assertTrue(store.getRequests().isEmpty())
+    }
+
+    @Test
+    fun `a new installation has its person when the weekly check asked for the registration`() {
+        backend.secrets[store.installationId] = "lost"
+        val weekly = registration()
+        store.addRequest(weekly.copy(body = JSONObject(weekly.body).apply { remove("anonymousId") }.toString()))
+        drains(1)
+
+        val (first, second) = backend.registrations()
+        assertFalse(first.body.has("anonymousId"))
+        assertEquals(store.anonymousId, second.body.getString("anonymousId"))
     }
 
     @Test

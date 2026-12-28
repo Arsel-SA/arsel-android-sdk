@@ -224,7 +224,7 @@ nothing.
 From Firebase Messaging 25.1.0 an app can switch on `firebase_messaging_installation_id_enabled` in its
 manifest. Firebase then hands out installation IDs through `onRegistered` instead of tokens through
 `onNewToken`. The SDK takes either, at startup and in the weekly check. An ID stays the same when Firebase
-renews it, so the weekly check also registers the device again.
+renews it, so the weekly check also registers the device again. The device stays with its contact.
 
 **Leave the setting off for now.** Sending to an installation ID has not been tested with Arsel yet.
 Without the setting nothing changes, whatever Firebase version your app uses.
