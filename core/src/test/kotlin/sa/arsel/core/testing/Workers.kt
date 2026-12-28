@@ -17,7 +17,7 @@ internal fun drain(prefs: SharedPreferences) {
     runBlocking { PushSyncWorker(PrefsContext(prefs), workerParameters()).doWork() }
 }
 
-private class PrefsContext(private val prefs: SharedPreferences) : ContextWrapper(null) {
+internal class PrefsContext(private val prefs: SharedPreferences) : ContextWrapper(null) {
     override fun getApplicationContext(): Context = this
 
     override fun getSharedPreferences(

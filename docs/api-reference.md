@@ -213,6 +213,9 @@ fun isInitialized(): Boolean
 that throws releases the claim and FCM's redelivery gets another chance. Marking a message seen up
 front would suppress the notification *and* its engagements permanently on one transient failure.
 
+It also answers `true` for an Arsel push without a message, such as the weekly check that the app is
+still installed (`arsel_v` and nothing else). Nothing is shown or reported for it.
+
 The last two are wired to the SDK's own tap Activity and dismiss receiver; call them only if you
 route notifications yourself.
 

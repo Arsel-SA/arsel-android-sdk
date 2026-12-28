@@ -34,6 +34,10 @@ version: additive changes ship as minor releases, and anything breaking waits fo
 - **A device that lost its device secret could never report again until a reinstall.** It now comes
   back under a new installation id with its push token. An opt-out stays in force. A route the server
   does not have no longer costs the device its secret either.
+- **`handlePushData()` answered `false` for an Arsel push without a message.** The backend's weekly
+  silent check carries only `arsel_v`, so an app with its own `FirebaseMessagingService` could show it
+  as a blank notification. It is now claimed, as `isArselData()` already did; nothing is shown, no
+  delivery is reported and no session starts.
 
 ## [1.3.3] — 2026-11-22
 

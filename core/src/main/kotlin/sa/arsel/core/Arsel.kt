@@ -330,7 +330,9 @@ public object Arsel {
                 Registry.inApp.onSyncRequested()
                 return@runCatching true
             }
-            val msg = ArselPushMessage.fromData(data) ?: return false
+            // Ours, with no message in it: the backend's weekly check that the app is still there. Claimed,
+            // or a host that shows whatever we leave would show it blank.
+            val msg = ArselPushMessage.fromData(data) ?: return@runCatching isArselData(data)
             val now = System.currentTimeMillis()
             // Atomic claim: two redeliveries can land on two binder threads at once.
             if (!Registry.store.claimMessage(msg.messageId, now)) return true
