@@ -61,6 +61,9 @@ internal data class InboxState(
     /** Measured from its start, so a clock that is put right meanwhile cannot make a wait endless. */
     fun isWaiting(nowMs: Long): Boolean = nowMs - waitFromMs in 0 until waitMs
 
+    /** Only a full answer brings the server's time, so a card this phone's clock hides is worth one. */
+    fun hasExpired(nowMs: Long): Boolean = cards.any { it.expiresAtMs != null && it.expiresAtMs <= nowMs + skewMs }
+
     fun view(nowMs: Long): ArselInboxSnapshot {
         val done = actions.map { it.cardId to it.type }.toSet()
         val list =

@@ -150,6 +150,27 @@ class InboxEngineTest {
         assertEquals(now, inbox.snapshot.lastUpdatedAtMs)
     }
 
+    @Test
+    fun `a card hidden by a wrong clock comes back once the server says the time`() {
+        var serverNow = NOW + DAY
+        val card = cardOf("1", ""","expiresAt":"${InboxState.iso(NOW + DAY + HOUR)}"""")
+        backend.inbox = {
+            if (it.ifNoneMatch == "\"v1\"") {
+                Answer(304, "")
+            } else {
+                Answer(200, inboxOf(card, more = ""","serverTime":"${InboxState.iso(serverNow)}""""))
+            }
+        }
+        refresh() // the phone is a day behind
+        assertEquals(listOf("1"), shown())
+
+        now += DAY + 60_000 // put right
+        serverNow += 60_000
+        assertEquals(emptyList<String>(), shown())
+        assertTrue(sync(InboxEngine.Reason.DUE))
+        assertEquals(listOf("1"), shown())
+    }
+
     // --- whose list it is ---
 
     @Test
@@ -190,8 +211,23 @@ class InboxEngineTest {
         registered()
         answer()
         refresh()
-        assertEquals("the last person's read is not sent", 0, backend.attempts("actions"))
         assertEquals(store.anonymousId, backend.calls.last().anonymousId)
+    }
+
+    @Test
+    fun `what the last person did is still sent at logout, as theirs`() {
+        answer(cardOf("1"))
+        refresh()
+        val lastPerson = store.anonymousId
+        inbox.markRead("1")
+        logout()
+
+        waitFor { backend.attempts("actions") == 1 }
+        val call = backend.calls.last { it.path.endsWith("/actions") }
+        assertEquals(lastPerson, call.anonymousId)
+        assertEquals("1", call.body.getJSONArray("actions").getJSONObject(0).getString("messageId"))
+        assertFalse(file.exists())
+        assertEquals(emptyList<String>(), shown())
     }
 
     /** The file is written on another thread than the logout: whatever is left there names its owner. */
@@ -407,6 +443,34 @@ class InboxEngineTest {
         registered()
         refresh()
         assertEquals(4, told.size)
+    }
+
+    @Test
+    fun `a listener hears of every change of a card and not of a mere refresh`() {
+        var told = 0
+        inbox.addListener { told++ }
+        val button = { value: String -> ""","buttons":[{"id":"b","label":"L","action":"url","value":"$value"}]""" }
+        val versions =
+            listOf(
+                cardOf("1"),
+                cardOf("1", content = ""","image":"https://x/1.png""""),
+                cardOf("1", content = button("https://x/1")),
+                cardOf("1", content = button("https://x/2")),
+                cardOf("1", ""","data":{"k":"1"}"""),
+                cardOf("1", ""","data":{"k":"2"}"""),
+                cardOf("1", ""","pinned":true"""),
+                cardOf("1", ""","category":"c""""),
+                cardOf("1", ""","expiresAt":"2036-01-01T00:00:00Z""""),
+            )
+        versions.forEachIndexed { i, card ->
+            answer(card)
+            refresh()
+            assertEquals(card, i + 2, told)
+            answer(card) // the same card in a new answer
+            now += HOUR
+            refresh()
+            assertEquals(card, i + 2, told)
+        }
     }
 
     @Test

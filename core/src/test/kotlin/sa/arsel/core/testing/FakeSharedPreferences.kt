@@ -8,13 +8,16 @@ import java.util.Collections
  * on the JVM. `SharedPreferences` is an interface, so implementing it costs nothing at runtime —
  * unlike the mockable `android.jar`, whose concrete implementation throws from every method.
  *
- * [SharedPreferences.Editor.commit] and `apply()` are both immediate here. That is not a
- * simplification that matters to these tests: what the store relies on is that a flushed write is
- * visible to the next read, which holds either way.
+ * [SharedPreferences.Editor.commit] and `apply()` are both visible to the next read, as in the real one.
+ * Only `commit()` has reached the disk when it returns: [afterKill] is what a killed app comes back to.
  */
 internal open class FakeSharedPreferences : SharedPreferences {
     /** Synchronized, as the real one is: the app and the worker share a file from different threads. */
     private val values = Collections.synchronizedMap(linkedMapOf<String, Any?>())
+
+    @Volatile private var disk = mapOf<String, Any?>()
+
+    fun afterKill() = FakeSharedPreferences().also { it.values.putAll(disk) }
 
     override fun getAll(): MutableMap<String, *> = LinkedHashMap(values)
 
@@ -104,6 +107,14 @@ internal open class FakeSharedPreferences : SharedPreferences {
         }
 
         override fun commit(): Boolean {
+            write()
+            disk = LinkedHashMap(values)
+            return true
+        }
+
+        override fun apply() = write()
+
+        private fun write() {
             if (clearAll) values.clear()
             removals.forEach { values.remove(it) }
             // A null value is a removal in the real implementation too, not a stored null.
@@ -113,11 +124,6 @@ internal open class FakeSharedPreferences : SharedPreferences {
             pending.clear()
             removals.clear()
             clearAll = false
-            return true
-        }
-
-        override fun apply() {
-            commit()
         }
 
         private fun stage(

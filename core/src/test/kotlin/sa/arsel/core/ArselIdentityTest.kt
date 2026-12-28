@@ -12,11 +12,15 @@ import org.junit.Test
 import sa.arsel.core.log.LogLevel
 import sa.arsel.core.model.AuthMode
 import sa.arsel.core.model.QueuedRequest
+import sa.arsel.core.store.ArselStore
 import sa.arsel.core.testing.FakeBackend
 import sa.arsel.core.testing.FakeSharedPreferences
 import sa.arsel.core.testing.PrefsContext
 import sa.arsel.core.testing.drain
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /** Logout and a change of person through the public functions. */
 class ArselIdentityTest {
@@ -49,6 +53,32 @@ class ArselIdentityTest {
         assertNull(Registry.store.identifiedEmail)
         assertNull(Registry.store.inAppCatalogue)
         assertEquals("B", Registry.store.externalId)
+    }
+
+    /** A slow request must not hold the logout up: killed in that time, the app would start as the last person. */
+    @Test
+    fun `a logout is on disk when reset returns, also while a slow request runs`() {
+        Arsel.identify(externalId = "A")
+        val anonymousOfA = Registry.store.anonymousId
+        val onTheWire = CountDownLatch(1)
+        val letGo = CountDownLatch(1)
+        backend.onCall = {
+            onTheWire.countDown()
+            letGo.await(WAIT_S, TimeUnit.SECONDS)
+        }
+        val slow = thread { drain(prefs) }
+        assertTrue(onTheWire.await(WAIT_S, TimeUnit.SECONDS))
+
+        Arsel.reset()
+        val restarted = ArselStore(prefs.afterKill())
+        val wasStillRunning = slow.isAlive
+        letGo.countDown()
+        slow.join()
+
+        assertTrue(wasStillRunning)
+        assertNull(restarted.externalId)
+        assertTrue(restarted.rebindPending)
+        assertNotEquals(anonymousOfA, restarted.anonymousId)
     }
 
     @Test
@@ -110,6 +140,7 @@ class ArselIdentityTest {
     }
 
     private companion object {
+        const val WAIT_S = 10L
         const val POLLS = 250
         const val POLL_MS = 20L
     }

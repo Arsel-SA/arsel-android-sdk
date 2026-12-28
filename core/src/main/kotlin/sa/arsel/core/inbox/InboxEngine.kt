@@ -98,11 +98,17 @@ internal class InboxEngine(
     private fun announce() =
         main {
             val now = snapshot()
-            val seen = now.cards.map { listOf(it.id, it.title, it.body, it.isRead, it.isClicked) } + (now.lastUpdatedAtMs != null)
+            val seen = now.cards.map(::allOf) + (now.lastUpdatedAtMs != null)
             if (seen != told) {
                 told = seen
                 inbox.listeners.forEach { hand(it, now) }
             }
+        }
+
+    private fun allOf(card: ArselInboxCard): List<Any?> =
+        with(card) {
+            listOf(id, campaignId, type, title, body, imageUrl, data, category, isPinned, deliveredAtMs, expiresAtMs, isRead, isClicked) +
+                buttons.map { listOf(it.id, it.label, it.action, it.value) }
         }
 
     private fun hand(
@@ -129,12 +135,30 @@ internal class InboxEngine(
 
     /** Logout, or one person after another. The owner check already hides the list, and this removes it. */
     fun onPersonChanged() {
-        synchronized(lock) {
-            state = null
-            retry?.cancel()
-            file.delete()
-        }
+        val last =
+            synchronized(lock) {
+                retry?.cancel()
+                file.delete()
+                state.also { state = null }
+            }
         announce()
+        if (last != null && last.owner != store.anonymousId && !last.isWaiting(clock())) sendForLast(last)
+    }
+
+    /**
+     * What the last person did and the server has not heard, tried once and never saved. The server knows
+     * a card by its person, so one that comes after the next person registered counts for nobody.
+     */
+    private fun sendForLast(last: InboxState) {
+        val baseUrl = store.baseUrl ?: return
+        val secret = store.deviceSecret ?: return
+        if (last.unsent.isEmpty() || store.secretRefused || store.registeredPerson != last.owner) return
+        val http = ApiClient(baseUrl, store.networkTimeoutMs, log)
+        scope.launch {
+            for (batch in last.unsent.chunked(BATCH)) {
+                if (http.postActions(route(), headers(secret, last.owner), batch).result != ApiClient.Result.SUCCESS) return@launch
+            }
+        }
     }
 
     fun onForeground() {
@@ -207,7 +231,7 @@ internal class InboxEngine(
         val known = before.actions.filter { it.sent }.map { it.id }.toSet()
         val res =
             signed(owner) { http, base, headers ->
-                val ifNew = before.version?.let { mapOf("If-None-Match" to "\"$it\"") }.orEmpty()
+                val ifNew = before.version?.takeIf { !before.hasExpired(clock()) }?.let { mapOf("If-None-Match" to "\"$it\"") }.orEmpty()
                 http.get(
                     "$base/messages?installationId=${store.installationId}&types=${InboxState.KNOWN_TYPE}",
                     headers + ifNew,
@@ -231,20 +255,7 @@ internal class InboxEngine(
         owner: String,
         batch: List<InboxAction>,
     ): ApiClient.Response? {
-        val res =
-            signed(owner) { http, base, headers ->
-                val actions = JSONArray()
-                batch.forEach {
-                    actions.put(
-                        JSONObject().put("actionId", it.id).put("messageId", it.cardId).put("type", it.type)
-                            .put("occurredAt", InboxState.iso(it.atMs)).put("buttonId", it.buttonId),
-                    )
-                }
-                val body =
-                    JSONObject().put("installationId", store.installationId).put("sentAt", InboxState.iso(clock()))
-                        .put("types", JSONArray().put(InboxState.KNOWN_TYPE)).put("actions", actions)
-                http.post("$base/actions", body.toString(), headers, authenticated = true)
-            }
+        val res = signed(owner) { http, base, headers -> http.postActions(base, headers, batch) }
         val isRefused = res.code == HTTP_BAD_REQUEST || res.code == HTTP_TOO_LARGE
         if (isRefused && batch.size > 1) {
             // One action the server refuses must not cost the others: find it by halves.
@@ -271,8 +282,7 @@ internal class InboxEngine(
             return NOT_READY
         }
         if (store.anonymousId != owner) return NOT_READY
-        val headers = mapOf(ApiClient.HEADER_DEVICE_AUTH to secret, HEADER_ANONYMOUS_ID to owner)
-        val res = call(ApiClient(baseUrl, store.networkTimeoutMs, log), "/api/v1/orgs/${store.clientKey}/app-inbox", headers)
+        val res = call(ApiClient(baseUrl, store.networkTimeoutMs, log), route(), headers(secret, owner))
         if (res.result == ApiClient.Result.SUCCESS) store.deviceAccepted()
         if (!ApiClient.isUnknownDevice(res)) return res
         log.w("the inbox does not know this device — registering again")
@@ -281,6 +291,31 @@ internal class InboxEngine(
         store.lastRegisteredHash = null
         register()
         return NOT_READY
+    }
+
+    private fun route() = "/api/v1/orgs/${store.clientKey}/app-inbox"
+
+    private fun headers(
+        secret: String,
+        owner: String,
+    ) = mapOf(ApiClient.HEADER_DEVICE_AUTH to secret, HEADER_ANONYMOUS_ID to owner)
+
+    private fun ApiClient.postActions(
+        base: String,
+        headers: Map<String, String>,
+        batch: List<InboxAction>,
+    ): ApiClient.Response {
+        val actions = JSONArray()
+        batch.forEach {
+            actions.put(
+                JSONObject().put("actionId", it.id).put("messageId", it.cardId).put("type", it.type)
+                    .put("occurredAt", InboxState.iso(it.atMs)).put("buttonId", it.buttonId),
+            )
+        }
+        val body =
+            JSONObject().put("installationId", store.installationId).put("sentAt", InboxState.iso(clock()))
+                .put("types", JSONArray().put(InboxState.KNOWN_TYPE)).put("actions", actions)
+        return post("$base/actions", body.toString(), headers, authenticated = true)
     }
 
     /** An answer may say whose it is. A list for anybody but the person signed in here is not shown. */

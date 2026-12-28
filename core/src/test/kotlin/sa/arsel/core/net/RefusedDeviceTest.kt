@@ -162,6 +162,30 @@ class RefusedDeviceTest {
     }
 
     @Test
+    fun `a repair that failed is tried again by the next opening and by refresh`() {
+        listOf({ Registry.controller.syncDeviceState() }, { Arsel.inbox.refresh() }).forEach { again ->
+            Arsel.setPushToken("fcm-1")
+            run()
+            backend.secrets.clear()
+            backend.registrationIsDown = true
+            Arsel.inbox.refresh()
+            run()
+            assertTrue(store.secretRefused)
+
+            backend.registrationIsDown = false
+            pass(600_000)
+            // As if the queue had given up meanwhile.
+            store.removeRequests(store.getRequests().map { it.id }.toSet())
+            backend.calls.clear()
+            again()
+            run()
+
+            assertEquals(false, store.secretRefused)
+            assertTrue(backend.calls.any { it.path.contains("/app-inbox/messages") && it.secret == store.deviceSecret })
+        }
+    }
+
+    @Test
     fun `an opt-out stays in force on a phone the server lost`() {
         listOf(false, true).forEach { onlyTheSecretIsLost ->
             Arsel.optOut()
