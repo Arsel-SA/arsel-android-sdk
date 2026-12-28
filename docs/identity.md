@@ -64,7 +64,8 @@ token round-trip.
 When your backend already knows who this is at login and you want the binding asserted server-side
 instead, read `getInstallationId()`, send it to your backend, and have it call
 `POST /v1/push/devices` with your secret API key. That path is authoritative and overrides the
-anonymous binding.
+anonymous binding until the device registers again with its anonymous ID, such as after an SDK update or
+when it gets its first push token. Call `identify()` in the app as well, or link the device again then.
 
 > **Never ship your secret API key in the APK.** Anyone can unzip an APK. The `pub_…` client key in
 > your config is publishable and safe; the secret key belongs on your server only.

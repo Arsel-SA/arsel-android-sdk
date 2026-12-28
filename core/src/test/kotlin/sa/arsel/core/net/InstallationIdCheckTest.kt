@@ -4,12 +4,14 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
 import sa.arsel.core.Arsel
 import sa.arsel.core.ArselConfig
 import sa.arsel.core.Registry
+import sa.arsel.core.log.ArselLog
 import sa.arsel.core.log.LogLevel
 import sa.arsel.core.model.AuthMode
 import sa.arsel.core.model.DeviceInfo
@@ -28,6 +30,7 @@ class InstallationIdCheckTest {
         Registry.init(context, ArselConfig.Builder("pub_x", "http://127.0.0.1:1").logLevel(LogLevel.NONE).build())
         Registry.state.pushToken = ADDRESS
         Registry.store.deviceSecret = "secret"
+        Registry.store.registeredPerson = Registry.store.anonymousId
         Registry.store.lastRegisteredHash = Registry.state.currentDeviceHash(DeviceInfo.collect(context, false))
     }
 
@@ -74,6 +77,14 @@ class InstallationIdCheckTest {
             registrationsAfterCheck { Arsel.setPushToken(ADDRESS, isInstallationId = true) }
             assertEquals(Registry.store.anonymousId, personInRegistration())
         }
+    }
+
+    @Test
+    fun `once it went through, the device is still this person's`() {
+        registrationsAfterCheck { Arsel.setPushToken(ADDRESS, isInstallationId = true) }
+        val check = Registry.store.getRequests().single { it.authMode == AuthMode.NONE }
+        PushSyncWorker.applyConfirmed(Registry.store, check, "{}", ArselLog(LogLevel.NONE))
+        assertFalse(Registry.state.needsRegistration())
     }
 
     private fun personInRegistration(): String? {

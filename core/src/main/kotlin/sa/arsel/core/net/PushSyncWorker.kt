@@ -376,8 +376,9 @@ internal class PushSyncWorker(
                 captureRegistration(store, req.path, body, log)
                 val sent = runCatching { JSONObject(req.body) }.getOrNull()
                 store.registeredWithoutToken = sent?.has(PushBodies.FIELD_DEVICE_TOKEN) == false
-                val person = sent?.optString(PushBodies.FIELD_ANONYMOUS_ID)
-                store.registeredPerson = person
+                // The weekly check names nobody, and the server keeps the person it has.
+                val person = sent?.readString(PushBodies.FIELD_ANONYMOUS_ID)
+                if (person != null) store.registeredPerson = person
                 // The in-app messages waited for this: until now the server had the last person's.
                 if (store.confirmRebind(person) && Registry.initialized) Registry.inApp.refresh(force = true)
             }

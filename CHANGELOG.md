@@ -40,6 +40,10 @@ nobody has to update.
   the first start of an app that hands over the token itself. After the update every device registers once more.
   *What to do:* an app without push now sends device details too. Check the Data safety form in Google Play
   against [Data safety](docs/data-safety.md).
+- **A device your server linked can move to an anonymous contact.** This affects you if your server links
+  devices with `POST /v1/push/devices` and the app never calls `identify()`. The registration after the update
+  names the anonymous ID, so the device moves once, and again when a phone without a push token gets its first.
+  *What to do:* call `identify()` in the app, or link the device again after the update.
 
 ### Added
 
