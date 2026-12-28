@@ -65,8 +65,8 @@ nobody has to update.
 - **`identify()` with another `externalId` left the device on the previous person's contact.** The
   first login of an anonymous user still keeps the anonymous id, so their history merges as before.
 - **A device that lost its device secret could never report again until a reinstall.** It now comes
-  back with its push token. An opt-out stays in force. A route the server
-  does not have no longer costs the device its secret either.
+  back with its push token. An opt-out stays in force, also when the server no longer knows the device.
+  A route the server does not have no longer costs the device its secret either.
 - **An opt-out made offline was lost when the next person opted out too.** The second one replaced it. Both
   now go out, each for the person who made it.
 - **Events waited while the organization had push switched off.** The server then refuses the device's

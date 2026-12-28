@@ -159,6 +159,8 @@ internal class PushSyncWorker(
                                 store.deviceNotBeforeMs = 0
                                 store.refusedRequestIds = emptySet()
                                 if (!isWhole) store.deviceRefused(req.id)
+                                // One that [captureRegistration] asked for goes out in this drain too.
+                                if (store.getRequests().any { it.dedupeKey == ArselStore.DEDUPE_UNSUBSCRIBE }) waiting = true
                                 if (Registry.initialized) Registry.inbox.onRegistered()
                             }
                         }
@@ -319,7 +321,7 @@ internal class PushSyncWorker(
         if (response.result != ApiClient.Result.SUCCESS) return
         val secret = runCatching { JSONObject(response.body.orEmpty()) }.getOrNull()?.readString(FIELD_DEVICE_SECRET) ?: return
         store.adoptInstallation(id, secret, System.currentTimeMillis())
-        captureRegistration(store, response.body, log)
+        captureRegistration(store, registration.path, response.body, log)
         log.w("device secret was lost — registered as a new installation")
     }
 
@@ -371,7 +373,7 @@ internal class PushSyncWorker(
             // response capture. Reading every 2xx body would let an events-API ack — which also
             // carries a `status` field, spelling "accepted" — clobber the subscription status.
             if (req.authMode == AuthMode.NONE) {
-                captureRegistration(store, body, log)
+                captureRegistration(store, req.path, body, log)
                 val sent = runCatching { JSONObject(req.body) }.getOrNull()
                 store.registeredWithoutToken = sent?.has(PushBodies.FIELD_DEVICE_TOKEN) == false
                 val person = sent?.optString(PushBodies.FIELD_ANONYMOUS_ID)
@@ -387,19 +389,36 @@ internal class PushSyncWorker(
          */
         private fun captureRegistration(
             store: ArselStore,
+            path: String,
             body: String?,
             log: ArselLog,
         ) {
             if (body.isNullOrBlank()) return
             val json = runCatching { JSONObject(body) }.getOrNull() ?: return
+            val wasOptedOut = store.subscriptionStatus == ArselStore.STATUS_REVOKED
             json.readString(FIELD_SUBSCRIPTION_ID)?.let { store.subscriptionId = it }
             json.readString(FIELD_STATUS)?.let { store.subscriptionStatus = it }
             json.readString(FIELD_DEVICE_SECRET)?.let {
                 store.deviceSecret = it
                 store.secretRefused = false
                 log.d("device secret stored")
+                // A secret comes with a new installation, which knows nothing of an opt-out made before.
+                if (wasOptedOut && store.subscriptionStatus != ArselStore.STATUS_REVOKED) store.addRequest(optOutAgain(store, path))
             }
         }
+
+        private fun optOutAgain(
+            store: ArselStore,
+            registrationPath: String,
+        ) = QueuedRequest(
+            id = UUID.randomUUID().toString(),
+            path = "$registrationPath/unsubscribe",
+            body = PushBodies.unsubscribe(store.installationId).toString(),
+            dedupeKey = ArselStore.DEDUPE_UNSUBSCRIBE,
+            authMode = AuthMode.DEVICE,
+            createdAtMs = System.currentTimeMillis(),
+            person = store.anonymousId,
+        )
 
         /** `optString` renders a JSON null as the literal "null" on Android, so the check is required. */
         private fun JSONObject.readString(key: String): String? = if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() }

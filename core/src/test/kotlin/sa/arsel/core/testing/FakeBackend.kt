@@ -21,6 +21,9 @@ internal class FakeBackend : AutoCloseable {
     val calls = CopyOnWriteArrayList<Call>()
     val secrets = ConcurrentHashMap<String, String>()
 
+    /** The installations that opted out of push. */
+    val optedOut: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
     /** What `GET /in-app/bundle` answers. May block, to keep a request on the wire. */
     @Volatile var bundle: () -> String = { bundleOf() }
 
@@ -134,10 +137,11 @@ internal class FakeBackend : AutoCloseable {
             isRegistration -> {
                 val minted = if (secrets.containsKey(id)) "" else ""","deviceSecret":"secret-of-$id""""
                 secrets.putIfAbsent(id, "secret-of-$id")
-                200 to """{"subscriptionId":"s","status":"ACTIVE"$minted}"""
+                200 to """{"subscriptionId":"s","status":"${if (id in optedOut) "REVOKED" else "ACTIVE"}"$minted}"""
             }
             call.path.contains("/push/") || call.path.contains("/in-app/") ->
                 if (!devicesAreRefused && call.secret != null && call.secret == secrets[id]) {
+                    if (call.path.endsWith("/unsubscribe")) optedOut += id
                     200 to "{}"
                 } else {
                     if (devicesAreRefused) secrets.remove(id)
