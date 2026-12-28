@@ -354,11 +354,15 @@ internal class ArselStore(private val prefs: SharedPreferences) {
     fun addRequest(req: QueuedRequest) {
         synchronized(queueLock) {
             val existing = QueuedRequest.listFromJson(prefs.getString(KEY_QUEUE, null))
-            // The same registration again keeps the wait of the one the server refused.
-            if (req.authMode == AuthMode.NONE && req.dedupeKey != null &&
-                existing.any { it.dedupeKey == req.dedupeKey && it.body == req.body && it.commitHash == req.commitHash }
-            ) {
-                return
+            // The same registration again keeps the wait of the one the server refused, and starts its
+            // seven days over: it must not run out while it is still wanted.
+            if (req.authMode == AuthMode.NONE && req.dedupeKey != null) {
+                val same = { it: QueuedRequest -> it.dedupeKey == req.dedupeKey && it.body == req.body && it.commitHash == req.commitHash }
+                if (existing.any(same)) {
+                    val renewed = existing.map { if (same(it)) it.copy(createdAtMs = req.createdAtMs) else it }
+                    prefs.edit().putString(KEY_QUEUE, QueuedRequest.listToJson(renewed)).commit()
+                    return
+                }
             }
             val deduped =
                 req.dedupeKey

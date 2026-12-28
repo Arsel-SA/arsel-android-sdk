@@ -170,6 +170,22 @@ class RefusedDeviceTest {
     }
 
     @Test
+    fun `a logout made offline reaches the server however late`() {
+        Arsel.setPushToken("fcm-1")
+        run()
+        backend.registrationIsDown = true
+        Arsel.reset()
+        run()
+        pass(8 * 24 * 3_600_000L)
+        backend.registrationIsDown = false
+        Registry.controller.syncDeviceState()
+        run()
+
+        assertEquals(store.anonymousId, backend.registrations().last().body.getString("anonymousId"))
+        assertEquals(false, store.rebindPending)
+    }
+
+    @Test
     fun `a full queue keeps the opt-out`() {
         Arsel.optOut()
         repeat(ArselStore.MAX_QUEUE + 1) { Arsel.track("e$it") }
