@@ -22,7 +22,7 @@ public class ArselPushService : FirebaseMessagingService() {
 
     /** Instead of [onNewToken] where the app uses Firebase installation IDs. An older Firebase never calls it. */
     override fun onRegistered(installationId: String) {
-        runCatching { Arsel.setPushToken(installationId) }
+        runCatching { Arsel.setPushToken(installationId, isInstallationId = true) }
             .onFailure { Log.w(TAG, "onRegistered handling failed", it) }
     }
 

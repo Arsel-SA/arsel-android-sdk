@@ -30,6 +30,10 @@ android {
         jvmTarget = "17"
     }
 
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
+
     /** Same rationale as core — see the lint block there. */
     lint {
         warningsAsErrors = true
@@ -66,4 +70,8 @@ dependencies {
 
     // App Startup: wire the FCM bridge before Application.onCreate (so initialize() can fetch the token).
     implementation(libs.androidx.startup)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.org.json)
+    testImplementation(libs.firebase.messaging)
 }

@@ -27,7 +27,7 @@ internal class PrefsContext(private val prefs: SharedPreferences) : ContextWrapp
 }
 
 /** WorkManager's test artifact needs a device or Robolectric, so the parameters are built by hand. */
-private fun workerParameters(): WorkerParameters {
+internal fun workerParameters(): WorkerParameters {
     val direct = Executor { it.run() }
     val taskExecutor =
         proxy(TaskExecutor::class.java) { method, args ->

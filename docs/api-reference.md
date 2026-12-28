@@ -200,7 +200,7 @@ still requires network.
 Called for you by `push-fcm`. Public for hosts running their own `FirebaseMessagingService`.
 
 ```kotlin
-fun setPushToken(token: String)
+@JvmOverloads fun setPushToken(token: String, isInstallationId: Boolean = false)   // true from onRegistered
 fun isArselData(data: Map<String, String>): Boolean   // envelopes and the in-app sync ping (1.3.2+)
 fun handlePushData(context: Context, data: Map<String, String>): Boolean   // true = claimed
 fun handleDeletedMessages()

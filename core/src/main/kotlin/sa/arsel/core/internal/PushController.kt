@@ -2,6 +2,7 @@ package sa.arsel.core.internal
 
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -70,9 +71,7 @@ internal class PushController(
     }
 
     /** Register unconditionally. */
-    fun registerNow() {
-        launchGuarded("registration") { register(force = true) }
-    }
+    fun registerNow(): Job = launchGuarded("registration") { register(force = true) }
 
     /** Keep the push token alive on a phone nobody opens the app on. Not for somebody who opted out. */
     fun keepTokenFresh() {
@@ -173,11 +172,10 @@ internal class PushController(
     private fun launchGuarded(
         what: String,
         block: suspend () -> Unit,
-    ) {
+    ): Job =
         scope.launch {
             runCatching { block() }.onFailure { log.w("$what failed", it) }
         }
-    }
 
     private fun request(
         path: String,

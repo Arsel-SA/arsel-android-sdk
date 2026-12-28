@@ -3,6 +3,7 @@ package sa.arsel.push.fcm
 import android.content.Context
 import android.util.Log
 import androidx.startup.Initializer
+import com.google.android.gms.tasks.Task
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.RemoteMessage
 import sa.arsel.core.Arsel
@@ -15,10 +16,14 @@ public val RemoteMessage.isArselMessage: Boolean
 internal object FcmBridgeImpl : Arsel.FcmBridge {
     private const val TAG = "Arsel"
 
+    // Firebase itself, except in a test.
+    internal var fetchToken: () -> Task<String> = { FirebaseMessaging.getInstance().token }
+    internal var register: () -> Task<*> = { FirebaseMessaging.getInstance().register() }
+
     override fun requestCurrentToken() {
         // Logged, never swallowed: a silent failure here is a device that can never register.
         runCatching {
-            FirebaseMessaging.getInstance().token
+            fetchToken()
                 .addOnSuccessListener { token -> token?.let { Arsel.setPushToken(it) } }
                 .addOnFailureListener {
                     if (it is IllegalStateException) {
@@ -37,7 +42,7 @@ internal object FcmBridgeImpl : Arsel.FcmBridge {
      */
     private fun requestInstallationId() {
         runCatching {
-            FirebaseMessaging.getInstance().register()
+            register()
                 .addOnFailureListener { Log.w(TAG, "FCM registration failed", it) }
         }.onFailure { Log.w(TAG, "FCM registration request failed", it) }
     }

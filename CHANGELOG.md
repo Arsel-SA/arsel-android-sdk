@@ -43,7 +43,8 @@ stays compatible with every released SDK version, so nobody has to update.
   shows nothing, and does not run in an app without Firebase or after an opt-out.
 - **Firebase installation IDs are accepted as the push address.** An app that switches on
   `firebase_messaging_installation_id_enabled` (Firebase Messaging 25.1.0 and later) gets no token any
-  more, so its devices had no push address. Leave the setting off until sending to such an ID has been
+  more, so its devices had no push address. An app with its own messaging service passes the ID to
+  `setPushToken(id, isInstallationId = true)`. Leave the setting off until sending to such an ID has been
   tested with Arsel. Older Firebase versions work as before.
 
 ### Fixed
