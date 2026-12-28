@@ -78,6 +78,8 @@ internal data class InboxState(
     val waitFromMs: Long = 0,
     /** Nothing answered. Such a wait ends as soon as there may be a network again. */
     val isUnanswered: Boolean = false,
+    /** A list was asked for and did not come, so the one here counts as old whatever its age. */
+    val isListWanted: Boolean = false,
 ) {
     private val cards get() = page.cards
 
@@ -136,11 +138,25 @@ internal data class InboxState(
         skewMs = parseIso(answer.text("serverTime"))?.minus(nowMs) ?: skewMs,
     ).fetched(nowMs)
 
-    fun fetched(nowMs: Long) = copy(fetchedAtMs = nowMs).answered()
+    fun fetched(nowMs: Long) = copy(fetchedAtMs = nowMs, isListWanted = false).answered()
+
+    fun wantsList() = if (isListWanted) this else copy(isListWanted = true)
 
     fun answered() = copy(failures = 0, throttled = 0, waitMs = 0, isUnanswered = false)
 
     fun networkMayBeBack() = if (isUnanswered && waitMs > 0) copy(waitMs = 0) else this
+
+    /** For the next person: nothing of this one, and the server's wait, which is about the phone. */
+    fun handedTo(owner: String) =
+        InboxState(
+            owner,
+            skewMs = skewMs,
+            failures = failures,
+            throttled = throttled,
+            waitMs = waitMs,
+            waitFromMs = waitFromMs,
+            isUnanswered = isUnanswered,
+        )
 
     fun toJson(): String =
         JSONObject()
@@ -148,7 +164,7 @@ internal data class InboxState(
             .put("actions", JSONArray().also { all -> actions.forEach { all.put(it.toJson()) } })
             .put("fetchedAtMs", fetchedAtMs).put("ttlMs", ttlMs).put("skewMs", skewMs)
             .put("failures", failures).put("throttled", throttled).put("waitMs", waitMs).put("waitFromMs", waitFromMs)
-            .put("unanswered", isUnanswered)
+            .put("unanswered", isUnanswered).put("listWanted", isListWanted)
             .toString().dropLast(1) + ""","messages":${page.json}}"""
 
     companion object {
@@ -185,6 +201,7 @@ internal data class InboxState(
                     waitMs = o.optLong("waitMs"),
                     waitFromMs = o.optLong("waitFromMs"),
                     isUnanswered = o.optBoolean("unanswered"),
+                    isListWanted = o.optBoolean("listWanted"),
                 )
             }.getOrNull()
 

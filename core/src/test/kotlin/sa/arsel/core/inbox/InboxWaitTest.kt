@@ -281,6 +281,82 @@ class InboxWaitTest {
         assertEquals(10_000L, InboxState.fromJson(file.readText())!!.waitMs)
     }
 
+    // --- a list that was asked for and did not come ---
+
+    @Test
+    fun `a refresh that failed is made up for, however new the list is`() {
+        listOf(null, Answer(503, "{}")).forEach { failure ->
+            answer(cardOf("1"))
+            assertTrue(refresh())
+            if (failure == null) store.baseUrl = DEAD else backend.inbox = { failure }
+            assertFalse(refresh())
+            store.baseUrl = backend.url
+            answer(cardOf("2"))
+            engine = restarted() // the app was closed meanwhile
+            now += 6_000
+            assertTrue(sync(InboxEngine.Reason.DUE))
+            assertEquals("after ${failure?.code ?: "no answer"}", listOf("2"), shown())
+            val calls = backend.calls.size
+            assertTrue(sync(InboxEngine.Reason.DUE))
+            assertEquals("only until it came", calls, backend.calls.size)
+        }
+    }
+
+    @Test
+    fun `a login during a server wait gets its list when the wait ends`() {
+        backend.inbox = { Answer(429, "{}", 60) }
+        assertFalse(sync(InboxEngine.Reason.USER))
+        engine = restarted()
+        file.writeText(InboxState.fromJson(file.readText())!!.copy(isListWanted = false).toJson())
+        engine = restarted()
+        assertFalse(sync(InboxEngine.Reason.CHANGED))
+        answer(cardOf("2"))
+        now += 60_000
+        assertTrue(sync(InboxEngine.Reason.DUE))
+        assertEquals(listOf("2"), shown())
+    }
+
+    // --- a server wait outlives the process and the person ---
+
+    @Test
+    fun `an app that starts during a server wait asks when the wait ends`() {
+        now += HOUR
+        val saved = InboxState.fromJson(file.readText())!!
+        file.writeText(saved.copy(waitMs = 1_000, waitFromMs = now, throttled = 1).toJson())
+        answer(cardOf("2"))
+        engine = restarted()
+        val calls = backend.calls.size
+        engine.onForeground()
+        settle()
+        assertEquals("not before", calls, backend.calls.size)
+        now += 1_000
+        waitFor { shown() == listOf("2") }
+    }
+
+    @Test
+    fun `a server wait goes on after a logout, for the next person too`() {
+        backend.inbox = { Answer(429, "{}", 300) }
+        assertFalse(refresh())
+        store.clearIdentity()
+        engine.onPersonChanged()
+        assertEquals(emptyList<String>(), shown())
+        assertFalse("nothing of the last person stays", file.exists() && "title 1" in file.readText())
+        store.registeredPerson = store.anonymousId
+        store.confirmRebind(store.anonymousId)
+
+        answer(cardOf("2"))
+        val calls = backend.calls.size
+        engine.onRegistered()
+        settle()
+        engine = restarted()
+        engine.onForeground()
+        settle()
+        assertEquals("asked during the wait", calls, backend.calls.size)
+        now += 300_000
+        assertTrue(sync(InboxEngine.Reason.DUE))
+        assertEquals(listOf("2"), shown())
+    }
+
     // --- helpers ---
 
     /** The server never answers. Tries again each time its own wait is over, as the app's timer does. */

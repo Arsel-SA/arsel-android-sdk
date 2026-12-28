@@ -66,7 +66,7 @@ internal class InboxEngine(
     private fun current(): InboxState =
         synchronized(lock) {
             val owner = store.anonymousId
-            state?.takeIf { it.owner == owner } ?: InboxState(owner)
+            state?.let { if (it.owner == owner) it else it.handedTo(owner) } ?: InboxState(owner)
         }
 
     private fun load(): InboxState? {
@@ -162,7 +162,10 @@ internal class InboxEngine(
                 retry?.cancel()
                 file.delete()
                 marks.delete()
-                state.also { state = null }
+                state.also {
+                    state = it?.handedTo(store.anonymousId)
+                    state?.takeIf { next -> next.isWaiting(clock()) }?.let(::save)
+                }
             }
         announce()
         if (last != null && last.owner != store.anonymousId && (last.isUnanswered || !last.isWaiting(clock()))) sendForLast(last)
@@ -243,17 +246,23 @@ internal class InboxEngine(
         val start = current()
         val owner = start.owner
         // After one refusal for asking too often the user may try once more, and nothing else may.
-        if (start.isWaiting(clock()) && (reason != Reason.USER || start.throttled > 1)) return false
+        if (start.isWaiting(clock()) && (reason != Reason.USER || start.throttled > 1)) {
+            if (reason != Reason.DUE) change(owner) { it.wantsList() }
+            // Again when it ends: the timer of the process that began it may be gone.
+            retryIn((start.waitFromMs + start.waitMs - clock()).coerceAtLeast(1), start.waitMs)
+            return false
+        }
+        val age = start.fetchedAtMs?.let { clock() - it }
+        val isListDue = reason != Reason.DUE || start.isListWanted || age == null || age !in 0 until start.ttlMs
 
         for (batch in start.unsent.chunked(BATCH)) {
             when (val stop = send(owner, batch)) {
                 null -> Unit
                 NOT_READY -> return false
-                else -> return backOff(owner, stop)
+                else -> return backOff(owner, stop, isListDue)
             }
         }
-        val age = start.fetchedAtMs?.let { clock() - it }
-        if (reason == Reason.DUE && age != null && age in 0 until start.ttlMs) {
+        if (!isListDue) {
             // The server took what was sent, so whatever went wrong before is over.
             if (start.unsent.isNotEmpty()) change(owner) { it.answered() }
             return true
@@ -274,7 +283,7 @@ internal class InboxEngine(
         if (res.code == ApiClient.HTTP_NOT_MODIFIED) return change(owner) { it.fetched(clock()) }
         val page = json(res)
         val isList = res.result == ApiClient.Result.SUCCESS && page?.optJSONArray("messages") != null
-        if (!isList || isSomebodyElses(page)) return backOff(owner, res)
+        if (!isList || isSomebodyElses(page)) return backOff(owner, res, isListDue = true)
         // Read here: on the main thread, or under the lock, a long list would hold up the app.
         val cards = InboxPage(page.getJSONArray("messages")).also { it.load() }
         return change(owner) { it.withPage(page, cards, known, clock()) }
@@ -356,6 +365,7 @@ internal class InboxEngine(
     private fun backOff(
         owner: String,
         res: ApiClient.Response,
+        isListDue: Boolean,
     ): Boolean {
         val isUnanswered = res.code == ApiClient.CODE_NO_RESPONSE
         var waitMs = 0L
@@ -364,7 +374,7 @@ internal class InboxEngine(
             val left = if (it.isWaiting(clock()) && !it.isUnanswered) it.waitFromMs + it.waitMs - clock() else 0
             if (isUnanswered && left > 0) {
                 waitMs = left
-                return@change it
+                return@change if (isListDue) it.wantsList() else it
             }
             // The first answer after a time offline starts over: the server is not to blame for that time.
             val failures = if (it.isUnanswered && !isUnanswered) 0 else it.failures
@@ -387,21 +397,29 @@ internal class InboxEngine(
                 waitMs = waitMs,
                 waitFromMs = clock(),
                 isUnanswered = isUnanswered,
+                isListWanted = it.isListWanted || isListDue,
             )
         }
-        if (waitMs in 1 until HOUR_MS) {
-            synchronized(lock) {
-                retry?.cancel()
-                retry =
-                    scope.launch {
-                        delay(waitMs)
-                        sync()
-                    }
-            }
-        }
+        retryIn(waitMs, waitMs)
         // The timer does not know when the network is back.
         if (isUnanswered) whenOnline()
         return false
+    }
+
+    /** A wait of an hour has no timer: the next time the app is used is soon enough. */
+    private fun retryIn(
+        leftMs: Long,
+        waitMs: Long,
+    ) {
+        if (leftMs <= 0 || waitMs >= HOUR_MS) return
+        synchronized(lock) {
+            retry?.cancel()
+            retry =
+                scope.launch {
+                    delay(leftMs)
+                    sync()
+                }
+        }
     }
 
     private fun json(res: ApiClient.Response): JSONObject? = runCatching { JSONObject(res.body.orEmpty()) }.getOrNull()

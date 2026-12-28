@@ -75,8 +75,9 @@ when you call `refresh()`. Call `refresh()` when your inbox opens or the person 
 callback says whether the server could be asked. Right after an install or a logout the phone registers
 first: the callback then says `false`, and the list reaches your listener a moment later.
 
-When the server asks the SDK to wait, it waits. `refresh()` may ask once during such a wait, and not again
-if the answer is the same.
+When the server asks the SDK to wait, it waits, also after a restart or a logout. `refresh()` still asks
+during a wait, except after a `429`: it then asks once more, and not again before the wait is over. A try
+that gets no answer does not count.
 
 ## Offline
 
