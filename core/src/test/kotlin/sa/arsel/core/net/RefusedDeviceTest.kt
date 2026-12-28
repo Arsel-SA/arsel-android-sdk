@@ -2,7 +2,9 @@ package sa.arsel.core.net
 
 import androidx.work.ListenableWorker
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -47,27 +49,122 @@ class RefusedDeviceTest {
     }
 
     @Test
-    fun `an opt-out on a phone without a push token delays nothing and goes out once there is one`() {
+    fun `a phone without a push token registers once, and again when one comes`() {
         Arsel.optOut()
+        Registry.controller.syncDeviceState()
         run()
         openEveryHour(days = 30)
 
         assertEquals(DAYS_30_HOURS, events("hour").size)
         assertEquals(0, wakeUps)
-        assertEquals(0, backend.attempts("subscriptions") + backend.attempts("unsubscribe"))
+        assertEquals(listOf("subscriptions", "unsubscribe"), deviceCalls())
+        assertEquals(0, backend.tokenRegistrations().size)
         assertTrue(store.optedOut)
-        report("no push token, 30 days, opted out")
 
         Arsel.setPushToken("fcm-1")
         run()
-        assertEquals(listOf("subscriptions", "unsubscribe"), backend.calls.map { it.path.substringAfterLast('/') }.filter { it != "send" })
+        assertEquals(listOf("subscriptions", "unsubscribe", "subscriptions"), deviceCalls())
+        assertEquals("fcm-1", backend.registrations().last().body.getString("deviceToken"))
         assertTrue(store.getRequests().isEmpty())
-        assertTrue(store.optedOut)
+        openEveryHour(days = 1)
+        assertEquals("nothing left to say", 2, backend.registrations().size)
+    }
+
+    @Test
+    fun `with push switched off the phone registers at once and its token waits`() {
+        backend.pushIsOff = true
+        Arsel.setPushToken("fcm-1")
+        run()
+        assertEquals("secret-of-${store.installationId}", store.deviceSecret)
+        assertEquals(listOf(true, false), backend.registrations().map { it.body.has("deviceToken") })
+
+        Arsel.optOut()
+        openEveryHour(days = 1)
+        assertEquals(1, backend.attempts("unsubscribe"))
+        assertEquals("only the token is tried again", 1, backend.registrations().size - backend.tokenRegistrations().size)
+        assertTrue("${backend.tokenRegistrations().size}", backend.tokenRegistrations().size <= 25)
+
+        backend.pushIsOff = false
+        openEveryHour(days = 1)
+        assertTrue(store.getRequests().isEmpty())
+        assertEquals(false, store.registeredWithoutToken)
+    }
+
+    @Test
+    fun `with push switched off a logout still moves the phone at once`() {
+        backend.pushIsOff = true
+        Arsel.setPushToken("fcm-1")
+        run()
+        Arsel.reset()
+        run()
+
+        assertEquals(store.anonymousId, backend.registrations().last().body.getString("anonymousId"))
+        assertEquals(false, store.rebindPending)
+    }
+
+    @Test
+    fun `with push switched off a lost secret is replaced`() {
+        backend.pushIsOff = true
+        Arsel.setPushToken("fcm-1")
+        run()
+        backend.secrets.clear()
+        Arsel.optOut()
+        run()
+        openEveryHour(days = 1)
+
+        assertEquals(backend.secrets[store.installationId], store.deviceSecret)
+        assertEquals(ArselStore.STATUS_REVOKED, store.subscriptionStatus)
+    }
+
+    /** The server keeps the inbox under the anonymous id of a registration, which an earlier version may never have sent. */
+    @Test
+    fun `updated from an older SDK the phone registers once before it opens the inbox`() {
+        listOf(false, true).forEach { pushIsOff ->
+            backend.pushIsOff = false
+            Arsel.setPushToken("fcm-1")
+            run()
+            prefs.edit().remove(ArselStore.KEY_REGISTERED_PERSON).putString(ArselStore.KEY_REG_HASH, "of the older version").commit()
+            backend.calls.clear()
+            backend.pushIsOff = pushIsOff
+
+            Registry.controller.syncDeviceState()
+            Arsel.inbox.refresh()
+            run()
+            Arsel.inbox.refresh()
+            run()
+
+            val routes = backend.calls.map { it.path.substringBefore('?').substringAfterLast('/') }
+            assertTrue("$routes", "messages" in routes)
+            assertTrue("$routes", routes.indexOf("messages") > routes.lastIndexOf("subscriptions"))
+            assertEquals(store.anonymousId, backend.registrations().last().body.getString("anonymousId"))
+            assertEquals("$routes", if (pushIsOff) 2 else 1, backend.registrations().size)
+        }
+    }
+
+    /** An app with push: the token is asked for first, so there is one registration, as ever. */
+    @Test
+    fun `a token on its way is waited for`() {
+        Arsel.fcmBridge =
+            object : Arsel.FcmBridge {
+                override fun requestCurrentToken() {
+                    Registry.scope.launch {
+                        delay(TOKEN_TAKES_MS)
+                        Arsel.setPushToken("fcm-1")
+                    }
+                }
+            }
+        try {
+            Registry.controller.syncDeviceState()
+            run()
+        } finally {
+            Arsel.fcmBridge = null
+        }
+        assertEquals(listOf("fcm-1"), backend.registrations().map { it.body.optString("deviceToken") })
     }
 
     @Test
     fun `an event tracked after a refused registration goes out at once`() {
-        backend.registrationIsRefused = true
+        backend.refuseRegistrations()
         Arsel.setPushToken("fcm-1")
         run()
         listOf("first", "second").forEach {
@@ -75,14 +172,14 @@ class RefusedDeviceTest {
             run()
             assertEquals(1, events(it).size)
         }
-        assertEquals(1, backend.attempts("subscriptions"))
+        assertEquals(1, backend.tokenRegistrations().size)
         assertEquals(0, wakeUps)
 
-        backend.registrationIsRefused = false
+        backend.pushIsOff = false
         pass(8_000)
         Arsel.track("third")
         run()
-        assertEquals(2, backend.attempts("subscriptions"))
+        assertEquals(2, backend.tokenRegistrations().size)
         assertTrue(store.getRequests().isEmpty())
     }
 
@@ -90,7 +187,7 @@ class RefusedDeviceTest {
     fun `what depends on a refused registration waits in later drains too`() {
         Arsel.setPushToken("fcm-1")
         run()
-        backend.registrationIsRefused = true
+        backend.refuseRegistrations()
         Arsel.reset()
         run()
         val engagement = store.getRequests().first().copy(id = "e", path = "/api/v1/orgs/pub_x/push/engagements", dedupeKey = null)
@@ -101,19 +198,19 @@ class RefusedDeviceTest {
 
     @Test
     fun `push switched off for a month costs one registration per opening`() {
-        backend.registrationIsRefused = true
+        backend.refuseRegistrations()
         Arsel.setPushToken("fcm-1")
         Arsel.optOut()
         run()
         openEveryHour(days = 30)
 
         assertEquals(DAYS_30_HOURS, events("hour").size)
-        assertTrue(backend.attempts("subscriptions") <= DAYS_30_HOURS + 1)
+        assertTrue(backend.tokenRegistrations().size <= DAYS_30_HOURS + 1)
         assertEquals(0, backend.attempts("unsubscribe"))
         assertEquals(0, wakeUps)
         report("push off, 30 days, opted out")
 
-        backend.registrationIsRefused = false
+        backend.pushIsOff = false
         openEveryHour(days = 1)
         assertEquals(1, backend.attempts("unsubscribe"))
         assertTrue(store.getRequests().isEmpty())
@@ -121,10 +218,10 @@ class RefusedDeviceTest {
 
     @Test
     fun `a refused registration is asked for at its own pace however busy the app is`() {
-        backend.registrationIsRefused = true
+        backend.refuseRegistrations()
         useEverySecond()
 
-        assertTrue("${backend.attempts("subscriptions")}", backend.attempts("subscriptions") <= 20)
+        assertTrue("${backend.attempts("subscriptions")}", backend.attempts("subscriptions") <= 40)
         report("push off, 1 hour of calls every second")
     }
 
@@ -194,6 +291,8 @@ class RefusedDeviceTest {
         assertTrue(store.optedOut)
     }
 
+    private fun deviceCalls() = backend.calls.filter { it.path.contains("/push/") }.map { it.path.substringAfterLast('/') }
+
     private fun openEveryHour(days: Int) =
         repeat(days * 24) {
             pass(3_600_000)
@@ -249,5 +348,6 @@ class RefusedDeviceTest {
     private companion object {
         const val DAYS_30_HOURS = 30 * 24
         const val MAX_DRAINS = 20
+        const val TOKEN_TAKES_MS = 100L
     }
 }

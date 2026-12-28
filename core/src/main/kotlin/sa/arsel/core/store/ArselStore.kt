@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import sa.arsel.core.log.LogLevel
 import sa.arsel.core.model.AuthMode
 import sa.arsel.core.model.QueuedRequest
+import sa.arsel.core.net.RetryPolicy
 import java.util.UUID
 
 /**
@@ -158,6 +159,36 @@ internal class ArselStore(private val prefs: SharedPreferences) {
     var refusedRequestIds: Set<String>
         get() = prefs.getStringSet(KEY_REFUSED_REQUESTS, null).orEmpty().toSet()
         set(v) = prefs.edit().putStringSet(KEY_REFUSED_REQUESTS, v).apply()
+
+    /** Only what the server refused waits: a newer request has not been tried yet. */
+    fun deviceRefused(vararg requestIds: String) {
+        deviceRefusals += 1
+        refusedRequestIds += requestIds
+        deviceNotBeforeMs = System.currentTimeMillis() + RetryPolicy.backoffMs(deviceRefusals, null)
+    }
+
+    /** The server took this device's secret. A registration it refuses for its token keeps its wait. */
+    fun deviceAccepted() {
+        if (getRequests().none { it.authMode == AuthMode.NONE && it.id in refusedRequestIds }) deviceRefusals = 0
+    }
+
+    /** The server knows this device, but no push token of it: it gave none, or push was switched off. */
+    var registeredWithoutToken: Boolean
+        get() = prefs.getBoolean(KEY_REGISTERED_WITHOUT_TOKEN, false)
+        set(v) = prefs.edit().putBoolean(KEY_REGISTERED_WITHOUT_TOKEN, v).apply()
+
+    /**
+     * The anonymous id of the last registration that went through. The server keeps the inbox under it, so
+     * no inbox call goes out before it is this person's. Null after an update from a version without the
+     * inbox, whose registration the server may have taken without one.
+     */
+    var registeredPerson: String?
+        get() = prefs.getString(KEY_REGISTERED_PERSON, null)
+        set(v) = prefs.edit().putString(KEY_REGISTERED_PERSON, v).apply()
+
+    /** The server does not have this device, or not as the person using it. */
+    val needsDevice: Boolean
+        get() = deviceSecret == null || secretRefused || rebindPending || registeredPerson != anonymousId
 
     // --- session bookkeeping (see SessionTracker) ---
 
@@ -472,6 +503,8 @@ internal class ArselStore(private val prefs: SharedPreferences) {
                     .remove(KEY_DEVICE_NOT_BEFORE)
                     .remove(KEY_DEVICE_REFUSALS)
                     .remove(KEY_REFUSED_REQUESTS)
+                    .remove(KEY_REGISTERED_WITHOUT_TOKEN)
+                    .remove(KEY_REGISTERED_PERSON)
                     .remove(KEY_IAM_CATALOGUE)
                     .remove(KEY_IAM_STATE)
                     .remove(KEY_IAM_SESSION)
@@ -531,6 +564,8 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         const val KEY_DEVICE_NOT_BEFORE = "device_not_before"
         const val KEY_DEVICE_REFUSALS = "device_refusals"
         const val KEY_REFUSED_REQUESTS = "refused_requests"
+        const val KEY_REGISTERED_WITHOUT_TOKEN = "registered_without_token"
+        const val KEY_REGISTERED_PERSON = "registered_person"
         const val KEY_IAM_CATALOGUE = "iam_catalogue"
         const val KEY_IAM_STATE = "iam_state"
         const val KEY_IAM_SESSION = "iam_session"

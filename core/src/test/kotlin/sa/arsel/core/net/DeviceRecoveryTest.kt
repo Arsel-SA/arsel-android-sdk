@@ -136,7 +136,7 @@ class DeviceRecoveryTest {
     fun `a refused registration holds back only what depends on it`() {
         backend.secrets[store.installationId] = "good"
         store.deviceSecret = "good"
-        backend.registrationIsRefused = true
+        backend.refuseRegistrations()
         store.clearIdentity() // the last person logged out
         store.addRequest(registration())
         store.addRequest(request("/v1/events/send", AuthMode.CLIENT_KEY))
@@ -148,27 +148,27 @@ class DeviceRecoveryTest {
         drains(1)
 
         // The server still has the device as the last person's, and the opt-out is the next one's.
-        assertEquals(listOf("subscriptions", "send", "send"), sent())
+        assertEquals(listOf("subscriptions", "subscriptions", "send", "send"), sent())
         assertEquals(listOf("subscriptions", "engagements", "unsubscribe"), store.getRequests().map { it.path.substringAfterLast('/') })
 
-        backend.registrationIsRefused = false
+        backend.pushIsOff = false
         store.deviceNotBeforeMs = 0
         drains(1)
-        assertEquals(listOf("subscriptions", "engagements", "unsubscribe"), sent().drop(3))
+        assertEquals(listOf("subscriptions", "engagements", "unsubscribe"), sent().drop(4))
     }
 
     @Test
     fun `an opt-out made before the logout goes out without the refused registration`() {
         backend.secrets[store.installationId] = "good"
         store.deviceSecret = "good"
-        backend.registrationIsRefused = true
+        backend.refuseRegistrations()
         store.addRequest(optOut())
         store.clearIdentity()
         store.addRequest(registration())
 
         drains(1)
 
-        assertEquals(listOf("unsubscribe", "subscriptions"), sent())
+        assertEquals(listOf("unsubscribe", "subscriptions", "subscriptions"), sent())
     }
 
     /** `reset()` queues the registration on another thread, so an opt-out right after it can be first. */

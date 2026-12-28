@@ -72,7 +72,12 @@ class ArselIdentityTest {
         Arsel.reset()
         Arsel.track("of nobody")
 
-        val events = Registry.store.getRequests().map { JSONObject(it.body) }.associateBy { it.getString("event") }
+        val events =
+            Registry.store.getRequests().map {
+                JSONObject(
+                    it.body,
+                )
+            }.filter { it.has("event") }.associateBy { it.getString("event") }
         assertEquals("A", events.getValue("of a").getString("external_id"))
         assertEquals("B", events.getValue("of b").getString("external_id"))
         assertFalse(events.getValue("of nobody").has("external_id"))

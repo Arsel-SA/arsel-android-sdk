@@ -80,11 +80,18 @@ class StateManagerTest {
     // --- "is this worth reporting?" ------------------------------------------
 
     @Test
-    fun `nothing is considered reported before a token exists`() {
+    fun `a device registered without a token registers again with its first one`() {
         state.pushToken = null
+        state.deviceSecret = "dsk_secret"
         store.lastRegisteredHash = state.currentDeviceHash(DEVICE)
+        store.registeredWithoutToken = true
+        store.registeredPerson = store.anonymousId
+        assertTrue(state.hasReportedCurrentState(DEVICE))
+        assertFalse(state.needsRegistration())
 
-        assertFalse(state.hasReportedCurrentState(DEVICE))
+        state.pushToken = DEVICE_TOKEN
+
+        assertTrue(state.needsRegistration())
     }
 
     @Test
@@ -192,6 +199,7 @@ class StateManagerTest {
     fun `a registered device reports changes through state`() {
         state.deviceSecret = "dsk_secret"
         store.lastRegisteredHash = state.currentDeviceHash(DEVICE)
+        store.registeredPerson = store.anonymousId
 
         assertFalse(state.needsRegistration())
     }
@@ -220,6 +228,7 @@ class StateManagerTest {
         assertFalse(store.confirmRebind(before))
         assertTrue(state.needsRegistration())
 
+        store.registeredPerson = state.anonymousId
         assertTrue(store.confirmRebind(state.anonymousId))
         assertFalse(state.needsRegistration())
     }

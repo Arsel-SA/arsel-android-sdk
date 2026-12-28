@@ -52,6 +52,18 @@ internal class RequestQueue(
             .enqueueUniqueWork(UNIQUE_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, work)
     }
 
+    /** `KEEP`: what is saved is read when it runs, so one run sends every action made before it. */
+    fun scheduleInboxSync() {
+        val work =
+            OneTimeWorkRequestBuilder<InboxWorker>()
+                .setConstraints(
+                    Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
+                )
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, BACKOFF_SECONDS, TimeUnit.SECONDS)
+                .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(InboxWorker.UNIQUE_WORK, ExistingWorkPolicy.KEEP, work)
+    }
+
     /** `KEEP`, or every app start would push the next refresh a week away. */
     fun scheduleTokenRefresh() {
         val work =

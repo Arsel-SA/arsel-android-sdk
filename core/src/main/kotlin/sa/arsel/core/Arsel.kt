@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import androidx.activity.result.ActivityResultLauncher
+import sa.arsel.core.inbox.ArselInbox
+import sa.arsel.core.inbox.InboxEngine
 import sa.arsel.core.internal.Diagnostics
 import sa.arsel.core.internal.EventBodies
 import sa.arsel.core.internal.Identifiers
@@ -51,6 +53,10 @@ public object Arsel {
 
     @JvmStatic
     public var fcmBridge: FcmBridge? = null
+
+    /** The messages saved for the person using this phone. Never null: empty before [initialize]. */
+    @JvmField
+    public val inbox: ArselInbox = ArselInbox()
 
     /**
      * Why the SDK refused to start, or null. See [initialize].
@@ -166,6 +172,7 @@ public object Arsel {
             // caller asked for, and deferring it would leave the two contacts split until something
             // unrelated happens to fire.
             Registry.events.trackReserved(EventBodies.EVENT_IDENTIFY)
+            Registry.inbox.sync(InboxEngine.Reason.CHANGED)
         }
 
     /**
@@ -298,6 +305,7 @@ public object Arsel {
     private fun forgetPerson() {
         Registry.state.clearForLogout()
         Registry.inApp.clearAudience()
+        Registry.inbox.onPersonChanged()
         Registry.controller.syncDeviceState()
     }
 

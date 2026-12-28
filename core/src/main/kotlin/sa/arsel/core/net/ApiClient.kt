@@ -171,11 +171,14 @@ internal class ApiClient(
 
         /**
          * Whether a refusal is about this device and not about the route. The backend answers a bare
-         * "Not Found" for the first and names the path ("Cannot POST …") for the second.
+         * "Not Found" for the first, with a code of its own on the inbox routes, and names the path
+         * ("Cannot POST …") for the second.
          */
-        fun isUnknownDevice(response: Response): Boolean =
-            response.code == HTTP_NOT_FOUND &&
-                runCatching { JSONObject(response.body.orEmpty()).optString("message") }.getOrNull() == "Not Found"
+        fun isUnknownDevice(response: Response): Boolean {
+            val body = runCatching { JSONObject(response.body.orEmpty()) }.getOrNull()
+            return response.code == HTTP_NOT_FOUND &&
+                (body?.optString("message") == "Not Found" || body?.optString("code") == "device_not_found")
+        }
 
         /**
          * RFC 7231 allows either delta-seconds or an HTTP-date; servers in the wild send both.

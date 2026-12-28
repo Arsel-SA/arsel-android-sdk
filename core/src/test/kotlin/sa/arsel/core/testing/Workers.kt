@@ -9,7 +9,9 @@ import androidx.work.impl.utils.taskexecutor.TaskExecutor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import sa.arsel.core.net.PushSyncWorker
+import java.io.File
 import java.lang.reflect.Proxy
+import java.nio.file.Files
 import java.util.UUID
 import java.util.concurrent.Executor
 
@@ -24,6 +26,8 @@ internal class PrefsContext(private val prefs: SharedPreferences) : ContextWrapp
         name: String?,
         mode: Int,
     ): SharedPreferences = prefs
+
+    override fun getNoBackupFilesDir(): File = Files.createTempDirectory("arsel").toFile().also { it.deleteOnExit() }
 }
 
 /** WorkManager's test artifact needs a device or Robolectric, so the parameters are built by hand. */

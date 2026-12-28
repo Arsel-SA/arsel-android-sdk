@@ -95,16 +95,18 @@ internal class StateManager(private val store: ArselStore) {
         return sha256Hex(canonical)
     }
 
-    fun hasReportedCurrentState(device: DeviceSnapshot): Boolean =
-        pushToken != null && store.lastRegisteredHash == currentDeviceHash(device)
+    fun hasReportedCurrentState(device: DeviceSnapshot): Boolean = store.lastRegisteredHash == currentDeviceHash(device)
 
     /**
      * Whether the next report must be a registration rather than a state report. Only registration
      * carries the anonymous id that binds the subscription to a contact, and [clearForLogout] drops
      * the hash — so a logged-out device reported through state would stay bound to the previous
-     * person and keep receiving their pushes.
+     * person and keep receiving their pushes. A first push token needs one too: the server may hold
+     * the token under an earlier installation of this app, and only a registration moves it.
      */
-    fun needsRegistration(): Boolean = deviceSecret == null || store.lastRegisteredHash == null || store.rebindPending
+    fun needsRegistration(): Boolean =
+        store.needsDevice || store.lastRegisteredHash == null ||
+            (pushToken != null && store.registeredWithoutToken)
 
     /**
      * Logout. Drops who the device belonged to but keeps the installation id and device secret:
