@@ -142,7 +142,7 @@ them.
 | --- | --- |
 | `2xx` | delivered |
 | `408`, `429`, `5xx` | retryable |
-| `404` | retryable — an org whose push channel isn't switched on yet answers this, and giving up would strand an install that would have worked tomorrow |
+| `404` | retryable — an org whose push channel isn't switched on yet answers this, and giving up would strand an install that would have worked tomorrow. Events and an opt-out behind a refused registration still go out |
 | no response (offline, DNS, TLS) | retryable |
 | `404` on a device route, with the plain message `Not Found` | the device registers again, and gets a new installation id if the server gives no secret for the old one |
 | any other `404`, `401` or `403` on a device route | retryable — the request stays queued, and later ones go past it |

@@ -118,6 +118,50 @@ class DeviceRecoveryTest {
         assertEquals(renewed, store.installationId)
     }
 
+    @Test
+    fun `a refused registration holds back only what depends on it`() {
+        backend.secrets[store.installationId] = "good"
+        store.deviceSecret = "good"
+        backend.registrationIsRefused = true
+        store.addRequest(registration())
+        store.addRequest(request("/v1/events/send", AuthMode.CLIENT_KEY))
+        store.addRequest(engagement())
+        store.addRequest(optOut())
+        store.addRequest(request("/v1/events/send", AuthMode.CLIENT_KEY))
+        store.clientKey = "pub_x"
+
+        drains(1)
+
+        assertEquals(listOf("subscriptions", "send", "unsubscribe", "send"), backend.calls.map { it.path.substringAfterLast('/') })
+        assertEquals(listOf("subscriptions", "engagements"), store.getRequests().map { it.path.substringAfterLast('/') })
+    }
+
+    @Test
+    fun `an opt-out made before the first registration landed goes out after it`() {
+        store.addRequest(registration())
+        store.addRequest(optOut())
+
+        drains(1)
+
+        assertEquals(listOf("subscriptions", "unsubscribe"), backend.calls.map { it.path.substringAfterLast('/') })
+        assertTrue(store.optedOut)
+    }
+
+    @Test
+    fun `an opt-out does not run out of time`() {
+        backend.secrets[store.installationId] = "good"
+        store.deviceSecret = "good"
+        store.addRequest(optOut().copy(createdAtMs = 0))
+
+        drains(1)
+
+        assertEquals(1, backend.calls.size)
+        assertTrue(store.optedOut)
+    }
+
+    private fun optOut() =
+        request("/api/v1/orgs/pub_x/push/subscriptions/unsubscribe", AuthMode.DEVICE).copy(dedupeKey = ArselStore.DEDUPE_UNSUBSCRIBE)
+
     private fun drains(times: Int) =
         repeat(times) {
             store.retryNotBeforeMs = 0

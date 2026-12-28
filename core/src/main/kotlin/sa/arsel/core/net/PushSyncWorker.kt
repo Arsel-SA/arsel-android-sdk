@@ -50,9 +50,16 @@ internal class PushSyncWorker(
         val settled = mutableSetOf<String>()
         var retry = false
         var retryAfterMs: Long? = null
+        // The server answered a registration with 404: the organization has push switched off. Events
+        // name their person themselves and an opt-out is about the device, so both go on. The rest
+        // waits, or it would count for whoever the server still has this device as.
+        var registrationRefused = false
 
         for (req in requests) {
-            if (DrainPolicy.isExpired(req.createdAtMs, startedAt)) {
+            val isOptOut = req.dedupeKey == ArselStore.DEDUPE_UNSUBSCRIBE
+            if (registrationRefused && req.authMode != AuthMode.CLIENT_KEY && !isOptOut) continue
+            // An opt-out never runs out of time: dropped, the device would go on receiving pushes.
+            if (!isOptOut && DrainPolicy.isExpired(req.createdAtMs, startedAt)) {
                 log.w("dropping request older than ${DrainPolicy.MAX_AGE_MS}ms: ${req.path}")
                 settled.add(req.id)
                 continue
@@ -117,6 +124,10 @@ internal class PushSyncWorker(
                 }
                 ApiClient.Result.RETRYABLE -> {
                     retry = true
+                    if (req.authMode == AuthMode.NONE && response.code == HTTP_NOT_FOUND) {
+                        registrationRefused = true
+                        continue
+                    }
                     // Parsed all along; until now nothing read it, so a 429's Retry-After was
                     // discarded and WorkManager's fixed curve was all that happened.
                     retryAfterMs = response.retryAfterMs
@@ -274,6 +285,7 @@ internal class PushSyncWorker(
         /** `optString` renders a JSON null as the literal "null" on Android, so the check is required. */
         private fun JSONObject.readString(key: String): String? = if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() }
 
+        private const val HTTP_NOT_FOUND = 404
         private const val RENEW_INTERVAL_MS = 60L * 60 * 1000
         private const val FIELD_DEVICE_SECRET = "deviceSecret"
         private const val FIELD_SUBSCRIPTION_ID = "subscriptionId"
