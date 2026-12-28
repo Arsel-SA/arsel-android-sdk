@@ -10,13 +10,33 @@ version: additive changes ship as minor releases, and anything breaking waits fo
 
 ## [Unreleased]
 
+### Breaking changes
+
+No public function changed, so existing code builds as it is. These change what a call does. The backend
+stays compatible with every released SDK version, so nobody has to update.
+
+- **`identify()` with a different `externalId` now does a `reset()` first,** which gives a new anonymous ID
+  and drops the stored email and phone number.
+  *What to do:* pass the email and phone number again if they still apply, and do not keep the anonymous
+  ID across logins.
+- **After a logout, in-app messages wait until the server confirms it.** Without a connection, or while push
+  is switched off for the organization, none show.
+  *What to do:* nothing, unless your app expects a message right after `reset()`. Do not rely on that.
+- **The installation ID can change,** when the device lost its device secret and registers again.
+  *What to do:* read it from the SDK when you need it instead of storing it for good.
+- **`handlePushData()` also answers `true` for an Arsel push without a message.** It used to answer `false`
+  for the backend's silent check.
+  *What to do:* return when it answers `true`, and do not take it as a sign that a notification was shown.
+- **Android starts your app's process about once a week for the push token check.**
+  *What to do:* keep `Application.onCreate` free of work that expects a user, and call `Arsel.initialize`
+  there.
+
 ### Added
 
 - **The push token is checked about once a week, even if nobody opens the app.** Google can drop
   the registration of a live phone, and the phone finds out only when it asks. A small WorkManager
   job now asks, and reports a token that changed. It opens no session, fetches no in-app messages,
-  shows nothing, and does not run in an app without Firebase or after an opt-out. The app's process
-  starts for a moment when it runs.
+  shows nothing, and does not run in an app without Firebase or after an opt-out.
 
 ### Fixed
 
@@ -25,14 +45,11 @@ version: additive changes ship as minor releases, and anything breaking waits fo
 - **An event could be lost while the queue was being sent.** An event tracked at the moment the
   background sync removed delivered requests could be overwritten.
 - **After a logout, the last person's in-app messages could still appear.** `reset()` now removes
-  them from the device, and new ones are fetched only once the server has confirmed the logout. A
-  logout without a connection therefore shows no in-app messages until the device is online again.
-  Events tracked meanwhile are kept and sent as usual.
-- **`identify()` with another `externalId` left the device on the previous person's contact.** It
-  now does what `reset()` does first, including a new anonymous id. The first login of an anonymous
-  user still keeps the anonymous id, so their history merges as before.
+  them from the device. Events tracked until the server confirms are kept and sent as usual.
+- **`identify()` with another `externalId` left the device on the previous person's contact.** The
+  first login of an anonymous user still keeps the anonymous id, so their history merges as before.
 - **A device that lost its device secret could never report again until a reinstall.** It now comes
-  back under a new installation id with its push token. An opt-out stays in force. A route the server
+  back with its push token. An opt-out stays in force. A route the server
   does not have no longer costs the device its secret either.
 - **Events waited while the organization had push switched off.** The server then refuses the device's
   registration, and everything behind it in the queue stayed there until it was dropped after seven
@@ -43,8 +60,7 @@ version: additive changes ship as minor releases, and anything breaking waits fo
   does not wake the app.
 - **`handlePushData()` answered `false` for an Arsel push without a message.** The backend's weekly
   silent check carries only `arsel_v`, so an app with its own `FirebaseMessagingService` could show it
-  as a blank notification. It is now claimed, as `isArselData()` already did; nothing is shown, no
-  delivery is reported and no session starts.
+  as a blank notification. Nothing is shown for it, no delivery is reported and no session starts.
 
 ## [1.3.3] — 2026-11-22
 
