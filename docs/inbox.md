@@ -70,9 +70,10 @@ An action this version of the SDK does not know arrives as `ACTION_NONE`: do not
 
 ## When it asks the server
 
-When the app comes to the foreground and the list is older than the server allows, after `identify()`, and
+When the app comes to the foreground and the list is older than the server allows, after a login, and
 when you call `refresh()`. Call `refresh()` when your inbox opens or the person pulls to refresh. Its
-callback says whether the server could be asked.
+callback says whether the server could be asked. Right after an install or a logout the phone registers
+first: the callback then says `false`, and the list reaches your listener a moment later.
 
 When the server asks the SDK to wait, it waits. `refresh()` may ask once during such a wait, and not again
 if the answer is the same.

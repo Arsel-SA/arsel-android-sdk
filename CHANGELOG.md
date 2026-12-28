@@ -34,16 +34,18 @@ nobody has to update.
 - **Android starts your app's process about once a week for the push token check.**
   *What to do:* keep `Application.onCreate` free of work that expects a user, and call `Arsel.initialize`
   there.
+- **A device registers without a push token.** Before, a phone without Firebase, or in an organization with
+  push switched off, never registered, so it got no in-app messages. It now registers for the inbox
+  and in-app messages, and again when a token comes: usually one registration with `push-fcm`, and two on
+  the first start of an app that hands over the token itself. After the update every device registers once more.
+  *What to do:* an app without push now sends device details too. Check the Data safety form in Google Play
+  against [Data safety](docs/data-safety.md).
 
 ### Added
 
 - **App inbox.** `Arsel.inbox` holds the messages saved for the person using the phone, with an unread
   count and functions to mark them viewed, read or clicked, to delete them, to refresh and to listen for
   changes. Your app draws the screen. It works offline and without push. See [App inbox](docs/inbox.md).
-- **A device registers without a push token.** Before, a phone without Firebase, or in an organization with
-  push switched off, never registered, so it got no in-app messages. It now registers for the inbox
-  and in-app messages, and again when a token comes. An app that uses push still sends one registration.
-  After the update every device registers once more.
 - **The push token is checked about once a week, even if nobody opens the app.** Google can drop
   the registration of a live phone, and the phone finds out only when it asks. A small WorkManager
   job now asks, and reports a token that changed. It opens no session, fetches no in-app messages,

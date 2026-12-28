@@ -2,6 +2,7 @@ package com.example.arselsample
 
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
@@ -28,14 +29,19 @@ class InboxActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         status = TextView(this)
-        list = column()
+        list = column().apply { addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> markSeen() } }
         val root = column().apply {
             setPadding(PADDING, PADDING, PADDING, PADDING)
             addView(status)
             addView(button("Refresh") { refresh() })
             addView(list)
         }
-        setContentView(ScrollView(this).apply { addView(root) })
+        setContentView(
+            ScrollView(this).apply {
+                addView(root)
+                setOnScrollChangeListener { _, _, _, _, _ -> markSeen() }
+            },
+        )
     }
 
     override fun onStart() {
@@ -61,7 +67,17 @@ class InboxActivity : AppCompatActivity() {
         inbox.cards.forEach { list.addView(row(it)) }
     }
 
+    /** Only what is on the screen counts as viewed, and a card further down is not. */
+    private fun markSeen() {
+        for (i in 0 until list.childCount) {
+            val row = list.getChildAt(i)
+            val part = Rect()
+            if (row.getGlobalVisibleRect(part) && part.height() * 2 >= row.height) Arsel.inbox.markViewed(row.tag as String)
+        }
+    }
+
     private fun row(card: ArselInboxCard): View = column().apply {
+        tag = card.id
         setPadding(0, PADDING, 0, 0)
         addView(
             TextView(context).apply {
@@ -73,8 +89,6 @@ class InboxActivity : AppCompatActivity() {
         addView(TextView(context).apply { text = card.body })
         card.buttons.forEach { addView(button(it.label) { tap(card, it) }) }
         addView(button("Delete") { Arsel.inbox.delete(card.id) })
-        // This screen draws every card at once. A list that scrolls calls it when the card comes into view.
-        Arsel.inbox.markViewed(card.id)
     }
 
     private fun tap(card: ArselInboxCard, button: ArselInboxButton) {
