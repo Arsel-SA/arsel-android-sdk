@@ -364,7 +364,7 @@ internal class InboxEngine(
             val left = if (it.isWaiting(clock()) && !it.isUnanswered) it.waitFromMs + it.waitMs - clock() else 0
             if (isUnanswered && left > 0) {
                 waitMs = left
-                return@change it.copy(throttled = if (it.throttled > 0) it.throttled + 1 else 0)
+                return@change it
             }
             // The first answer after a time offline starts over: the server is not to blame for that time.
             val failures = if (it.isUnanswered && !isUnanswered) 0 else it.failures

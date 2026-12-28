@@ -192,33 +192,26 @@ class InboxWaitTest {
 
     @Test
     fun `an early refresh that fails does not end the server's wait`() {
-        listOf(Answer(503, "{}"), null).forEach { second ->
-            now += 2 * HOUR
-            store.baseUrl = backend.url
-            answer(cardOf("1"))
-            assertTrue(refresh())
-            backend.inbox = { Answer(429, "{}", 300) }
-            now += HOUR
-            assertFalse(refresh())
-            if (second == null) store.baseUrl = DEAD else backend.inbox = { second }
-            now += 10_000
-            assertFalse(refresh()) // the early try
+        backend.inbox = { Answer(429, "{}", 300) }
+        now += HOUR
+        assertFalse(refresh())
+        backend.inbox = { Answer(503, "{}") }
+        now += 10_000
+        assertFalse(refresh()) // the early try
 
-            store.baseUrl = backend.url
-            val calls = backend.calls.size
-            now += 280_000
-            sync(InboxEngine.Reason.DUE)
-            engine.onForeground()
-            settle()
-            onNetwork()
-            assertEquals("by itself, after ${second?.code ?: "no answer"}", calls, backend.calls.size)
-            refresh()
-            assertEquals("a second early try, after ${second?.code ?: "no answer"}", calls, backend.calls.size)
+        val calls = backend.calls.size
+        now += 280_000
+        sync(InboxEngine.Reason.DUE)
+        engine.onForeground()
+        settle()
+        onNetwork()
+        assertEquals("by itself", calls, backend.calls.size)
+        refresh()
+        assertEquals("a second early try", calls, backend.calls.size)
 
-            now += 11_000
-            answer(cardOf("1"))
-            assertTrue("the wait does end", sync(InboxEngine.Reason.CHANGED))
-        }
+        now += 11_000
+        answer(cardOf("1"))
+        assertTrue("the wait does end", sync(InboxEngine.Reason.CHANGED))
     }
 
     @Test
@@ -252,13 +245,12 @@ class InboxWaitTest {
         backend.inbox = { Answer(429, "{}", 300) }
         now += HOUR
         refresh()
-        val before = InboxState.fromJson(file.readText())!!
+        val before = file.readText()
         store.baseUrl = DEAD
         now += 10_000
-        assertFalse(refresh())
+        repeat(3) { assertFalse(refresh()) }
 
-        val after = InboxState.fromJson(file.readText())!!
-        assertEquals(before.waitFromMs to before.waitMs, after.waitFromMs to after.waitMs)
+        assertEquals(before, file.readText())
         store.baseUrl = backend.url
         answer(cardOf("2"))
         now += 291_000
@@ -274,6 +266,19 @@ class InboxWaitTest {
         engine.onForeground()
         settle()
         assertEquals(5_000L, InboxState.fromJson(file.readText())!!.waitMs)
+    }
+
+    @Test
+    fun `tries without an answer do not lengthen the next wait after a server failure`() {
+        now += HOUR
+        backend.inbox = { Answer(503, "{}") }
+        refresh()
+        store.baseUrl = DEAD
+        repeat(4) { refresh() }
+        now += 5_000
+        store.baseUrl = backend.url
+        assertFalse(sync(InboxEngine.Reason.DUE))
+        assertEquals(10_000L, InboxState.fromJson(file.readText())!!.waitMs)
     }
 
     // --- helpers ---

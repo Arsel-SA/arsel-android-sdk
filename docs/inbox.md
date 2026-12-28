@@ -91,5 +91,5 @@ The inbox belongs to the person using this phone, known by the anonymous ID.
 - `reset()`, and `identify()` with another `externalId`, remove the list from memory and from the phone at
   once. The next person starts with an empty one.
 - Logging out and in again also starts a new list, for the same person too.
-- Actions not sent before a logout are tried once more at the logout. Without a connection they are lost:
-  they must not count for the next person.
+- Actions not sent before a logout are tried once more at the logout. They are lost without a connection, and
+  while the server has asked the phone to wait: they must not count for the next person.
