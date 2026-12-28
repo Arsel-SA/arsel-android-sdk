@@ -144,7 +144,8 @@ them.
 | `408`, `429`, `5xx` | retryable |
 | `404` | retryable — an org whose push channel isn't switched on yet answers this, and giving up would strand an install that would have worked tomorrow |
 | no response (offline, DNS, TLS) | retryable |
-| `401` / `403` on an authed route | re-auth — the device secret is no longer accepted |
+| `404` on a device route, with the plain message `Not Found` | the device registers again, and gets a new installation id if the server gives no secret for the old one |
+| any other `404`, `401` or `403` on a device route | retryable — the request stays queued, and later ones go past it |
 | any other `4xx` | permanent — dropped |
 
 WorkManager owns the *schedule* — when the process is woken — but not the retry timing. After a

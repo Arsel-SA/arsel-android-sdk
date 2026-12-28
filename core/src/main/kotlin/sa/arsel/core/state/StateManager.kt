@@ -55,7 +55,7 @@ internal class StateManager(private val store: ArselStore) {
 
     /**
      * Read through to the store rather than cached: [sa.arsel.core.net.PushSyncWorker] mints
-     * it on the drain thread and clears it on a rejected auth, so an in-memory copy here would go
+     * it on the drain thread and replaces one the server refused, so an in-memory copy here would go
      * stale against the value that is actually sent.
      */
     var deviceSecret: String?

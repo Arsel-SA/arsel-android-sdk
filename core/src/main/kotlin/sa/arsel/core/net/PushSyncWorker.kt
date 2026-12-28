@@ -10,6 +10,7 @@ import sa.arsel.core.log.ArselLog
 import sa.arsel.core.model.AuthMode
 import sa.arsel.core.model.QueuedRequest
 import sa.arsel.core.store.ArselStore
+import java.util.UUID
 
 /**
  * Drains the persisted request queue. Instantiated by WorkManager (so it runs even after the app
@@ -93,21 +94,25 @@ internal class PushSyncWorker(
                     }
                 }
 
-            val response = http.post(req.path, req.body, headers, req.requiresDeviceAuth)
+            val response = http.post(req.path, currentBody(store, req), headers, req.requiresDeviceAuth)
             recordOutcome(store, req.path, response)
             when (response.result) {
                 ApiClient.Result.SUCCESS -> {
                     applyConfirmed(store, req, response.body, log)
                     settled.add(req.id)
+                    if (req.authMode == AuthMode.NONE && needsNewInstallation(store)) {
+                        renewInstallation(store, http, req, log)
+                    }
                 }
                 ApiClient.Result.PERMANENT -> settled.add(req.id)
                 ApiClient.Result.REAUTH -> {
-                    // The secret is no longer accepted. Drop it and invalidate the device
-                    // fingerprint so the next registration mints a fresh one.
-                    log.w("device auth rejected — clearing secret and forcing re-registration")
-                    store.deviceSecret = null
-                    store.lastRegisteredHash = null
-                    requestReregistration(log)
+                    if (ApiClient.isUnknownDevice(response)) {
+                        // The secret stays until another one is in hand: the server never repeats it.
+                        log.w("device refused — registering again")
+                        store.secretRefused = true
+                        store.lastRegisteredHash = null
+                        requestReregistration(log)
+                    }
                     retry = true
                 }
                 ApiClient.Result.RETRYABLE -> {
@@ -148,6 +153,47 @@ internal class PushSyncWorker(
         store.consecutiveDrainFailures = attempt
         log.d("drain failed (attempt $attempt); next attempt in ${waitMs}ms")
         return Result.retry()
+    }
+
+    /** The body as queued, naming the installation this device is now (see [renewInstallation]). */
+    private fun currentBody(
+        store: ArselStore,
+        req: QueuedRequest,
+    ): String {
+        if (req.authMode == AuthMode.CLIENT_KEY) return req.body
+        val body = runCatching { JSONObject(req.body) }.getOrNull() ?: return req.body
+        val id = store.installationId
+        if (!body.has(PushBodies.FIELD_INSTALLATION_ID) || body.optString(PushBodies.FIELD_INSTALLATION_ID) == id) return req.body
+        return body.put(PushBodies.FIELD_INSTALLATION_ID, id).toString()
+    }
+
+    private fun needsNewInstallation(store: ArselStore): Boolean =
+        (store.deviceSecret == null || store.secretRefused) &&
+            System.currentTimeMillis() - store.renewedAtMs !in 0 until RENEW_INTERVAL_MS
+
+    /**
+     * The registration went through and brought no secret: the server knows this installation, and
+     * gives a secret only to one it does not. The same registration under a new id gets one. The
+     * server moves the push token along and keeps an opt-out.
+     *
+     * Sent after [registration], never instead of it: the server puts a new installation on the
+     * contact that already holds its push token, so without that step a device that logged out
+     * would return to the previous person.
+     */
+    private fun renewInstallation(
+        store: ArselStore,
+        http: ApiClient,
+        registration: QueuedRequest,
+        log: ArselLog,
+    ) {
+        val id = UUID.randomUUID().toString()
+        val body = JSONObject(registration.body).put(PushBodies.FIELD_INSTALLATION_ID, id).toString()
+        val response = http.post(registration.path, body)
+        if (response.result != ApiClient.Result.SUCCESS) return
+        val secret = runCatching { JSONObject(response.body.orEmpty()) }.getOrNull()?.readString(FIELD_DEVICE_SECRET) ?: return
+        store.adoptInstallation(id, secret, System.currentTimeMillis())
+        captureRegistration(store, response.body, log)
+        log.w("device secret was lost — registered as a new installation")
     }
 
     /**
@@ -219,6 +265,7 @@ internal class PushSyncWorker(
             json.readString(FIELD_STATUS)?.let { store.subscriptionStatus = it }
             json.readString(FIELD_DEVICE_SECRET)?.let {
                 store.deviceSecret = it
+                store.secretRefused = false
                 log.d("device secret stored")
             }
         }
@@ -226,6 +273,7 @@ internal class PushSyncWorker(
         /** `optString` renders a JSON null as the literal "null" on Android, so the check is required. */
         private fun JSONObject.readString(key: String): String? = if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() }
 
+        private const val RENEW_INTERVAL_MS = 60L * 60 * 1000
         private const val FIELD_DEVICE_SECRET = "deviceSecret"
         private const val FIELD_SUBSCRIPTION_ID = "subscriptionId"
         private const val FIELD_STATUS = "status"

@@ -23,6 +23,9 @@ version: additive changes ship as minor releases, and anything breaking waits fo
 - **`identify()` with another `externalId` left the device on the previous person's contact.** It
   now does what `reset()` does first, including a new anonymous id. The first login of an anonymous
   user still keeps the anonymous id, so their history merges as before.
+- **A device that lost its device secret could never report again until a reinstall.** It now comes
+  back under a new installation id with its push token. An opt-out stays in force. A route the server
+  does not have no longer costs the device its secret either.
 
 ## [1.3.3] — 2026-11-22
 

@@ -1,5 +1,6 @@
 package sa.arsel.core.net
 
+import org.json.JSONObject
 import sa.arsel.core.BuildConfig
 import sa.arsel.core.log.ArselLog
 import java.io.BufferedReader
@@ -133,7 +134,7 @@ internal class ApiClient(
     /** Whole or not at all: a cut JSON document parses as nothing. */
     private fun readWhole(stream: InputStream?): String? = readText(stream)?.takeIf { it.length <= MAX_BODY_CHARS }
 
-    /** An error page is only logged. */
+    /** An error page is only logged, and searched for what was refused. */
     private fun readStart(stream: InputStream?): String? = readText(stream)?.take(MAX_ERROR_CHARS)
 
     private fun readText(stream: InputStream?): String? =
@@ -157,9 +158,8 @@ internal class ApiClient(
                 code == HTTP_NOT_MODIFIED -> Result.SUCCESS
                 code == HTTP_TIMEOUT || code == HTTP_TOO_MANY_REQUESTS ||
                     code in HTTP_SERVER_ERROR_MIN..HTTP_SERVER_ERROR_MAX -> Result.RETRYABLE
-                // On an authed route these all mean the same thing behind the backend's deliberately
-                // opaque 404: this secret is no longer accepted. Re-registering mints a new one;
-                // retrying with the old one never succeeds.
+                // On an authed route: refused as this device, or the route does not exist.
+                // [isUnknownDevice] tells the two apart.
                 authenticated && (code == HTTP_UNAUTHORIZED || code == HTTP_FORBIDDEN || code == HTTP_NOT_FOUND) ->
                     Result.REAUTH
                 // Registration answers a bare 404 for an unknown push key *and* for an org whose push
@@ -168,6 +168,14 @@ internal class ApiClient(
                 code == HTTP_NOT_FOUND -> Result.RETRYABLE
                 else -> Result.PERMANENT
             }
+
+        /**
+         * Whether a refusal is about this device and not about the route. The backend answers a bare
+         * "Not Found" for the first and names the path ("Cannot POST …") for the second.
+         */
+        fun isUnknownDevice(response: Response): Boolean =
+            response.code == HTTP_NOT_FOUND &&
+                runCatching { JSONObject(response.body.orEmpty()).optString("message") }.getOrNull() == "Not Found"
 
         /**
          * RFC 7231 allows either delta-seconds or an HTTP-date; servers in the wild send both.

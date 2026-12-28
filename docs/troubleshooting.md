@@ -99,7 +99,7 @@ Work down this list:
 | --- | --- |
 | `hasPushToken = false` | Firebase never handed one over. Check `google-services.json` matches your package name |
 | `isRegistered = false` | Registration never confirmed. Check `lastResponseCode` |
-| `hasDeviceSecret = false` | The one-time secret was never captured. No authenticated call can succeed; force `registerNow()` |
+| `hasDeviceSecret = false` | The one-time secret was never captured, or was lost. The next successful registration gets a new one, under a new `installationId`; force it with `registerNow()` |
 | `enablementStatus = DENIED` | Permission not granted, or notifications switched off for the app |
 | `channelImportance = 0` | The user blocked that channel. Delivered, never shown — **and you cannot raise it programmatically** |
 | App was force-stopped | An OS rule: nothing is delivered until the user launches the app again |

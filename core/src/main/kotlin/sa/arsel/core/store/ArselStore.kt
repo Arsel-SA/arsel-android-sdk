@@ -397,6 +397,30 @@ internal class ArselStore(private val prefs: SharedPreferences) {
                 .commit()
         }
 
+    /** The server refused the secret held here. It is kept until another one is in hand. */
+    var secretRefused: Boolean
+        get() = prefs.getBoolean(KEY_SECRET_REFUSED, false)
+        set(v) = prefs.edit().putBoolean(KEY_SECRET_REFUSED, v).apply()
+
+    /** When [adoptInstallation] last ran, so a server that refuses everything cannot cause installations without end. */
+    val renewedAtMs: Long
+        get() = prefs.getLong(KEY_RENEWED_AT, 0L)
+
+    /** Come back as a new installation, once its secret is in hand. */
+    fun adoptInstallation(
+        id: String,
+        secret: String,
+        nowMs: Long,
+    ): Unit =
+        synchronized(installationLock) {
+            prefs.edit()
+                .putString(KEY_INSTALLATION_ID, id)
+                .putString(KEY_DEVICE_SECRET, secret)
+                .putLong(KEY_RENEWED_AT, nowMs)
+                .remove(KEY_SECRET_REFUSED)
+                .commit()
+        }
+
     /** Full reset. Drops the installation identity and the queue; keeps the persisted config. */
     fun clearAll() {
         synchronized(queueLock) {
@@ -416,6 +440,8 @@ internal class ArselStore(private val prefs: SharedPreferences) {
                     .remove(KEY_IAM_STATE)
                     .remove(KEY_IAM_SESSION)
                     .remove(KEY_DEVICE_SECRET)
+                    .remove(KEY_SECRET_REFUSED)
+                    .remove(KEY_RENEWED_AT)
                     .remove(KEY_SUBSCRIPTION_ID)
                     .remove(KEY_SUBSCRIPTION_STATUS)
                     .remove(KEY_PUSH_TOKEN)
@@ -466,6 +492,8 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         const val KEY_IAM_STATE = "iam_state"
         const val KEY_IAM_SESSION = "iam_session"
         const val KEY_DEVICE_SECRET = "device_secret"
+        const val KEY_SECRET_REFUSED = "secret_refused"
+        const val KEY_RENEWED_AT = "renewed_at"
         const val KEY_REBIND_PENDING = "rebind_pending"
         const val KEY_SUBSCRIPTION_ID = "subscription_id"
         const val KEY_SUBSCRIPTION_STATUS = "subscription_status"
