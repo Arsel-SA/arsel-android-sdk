@@ -14,6 +14,8 @@ version: additive changes ship as minor releases, and anything breaking waits fo
 
 - **Large in-app answers were cut off.** Only the first 4096 characters were read, so a device with
   a few messages, or one long one, showed none.
+- **An event could be lost while the queue was being sent.** An event tracked at the moment the
+  background sync removed delivered requests could be overwritten.
 
 ## [1.3.3] — 2026-11-22
 

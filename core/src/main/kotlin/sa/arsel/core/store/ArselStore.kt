@@ -24,11 +24,6 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
     )
 
-    private val queueLock = Any()
-    private val seenLock = Any()
-    private val installationLock = Any()
-    private val anonymousLock = Any()
-
     // --- config (persisted for the worker) ---
     var baseUrl: String?
         get() = prefs.getString(KEY_BASE_URL, null)
@@ -424,6 +419,15 @@ internal class ArselStore(private val prefs: SharedPreferences) {
     }
 
     internal companion object {
+        /**
+         * Shared by every instance: the app and [sa.arsel.core.net.PushSyncWorker] each build a store
+         * over the same file, and with a lock each, one writes back a queue the other just added to.
+         */
+        private val queueLock = Any()
+        private val seenLock = Any()
+        private val installationLock = Any()
+        private val anonymousLock = Any()
+
         /**
          * Also the file name (`arsel_push.xml`) excluded by `xml/arsel_push_backup_rules.xml` —
          * changing it here without changing them there silently starts backing the device secret up.
