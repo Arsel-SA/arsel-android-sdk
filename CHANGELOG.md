@@ -24,8 +24,7 @@ nobody has to update.
   ID across logins.
 - **An in-app message on screen closes when the person changes.** No dismissal is reported for it.
   *What to do:* nothing, unless you call `reset()` or `identify()` while a message you need is open.
-- **After a logout, in-app messages wait until the server confirms it.** Without a connection, or while push
-  is switched off for the organization, none show.
+- **After a logout, in-app messages wait until the server confirms it.** Without a connection none show.
   *What to do:* nothing, unless your app expects a message right after `reset()`. Do not rely on that.
 - **The installation ID can change,** when the device lost its device secret and registers again.
   *What to do:* read it from the SDK when you need it instead of storing it for good.
@@ -38,6 +37,13 @@ nobody has to update.
 
 ### Added
 
+- **App inbox.** `Arsel.inbox` holds the messages saved for the person using the phone, with an unread
+  count and functions to mark them viewed, read or clicked, to delete them, to refresh and to listen for
+  changes. Your app draws the screen. It works offline and without push. See [App inbox](docs/inbox.md).
+- **A device registers without a push token.** Before, a phone without Firebase, or in an organization with
+  push switched off, never registered, so it got no in-app messages. It now registers for the inbox
+  and in-app messages, and again when a token comes. An app that uses push still sends one registration.
+  After the update every device registers once more.
 - **The push token is checked about once a week, even if nobody opens the app.** Google can drop
   the registration of a live phone, and the phone finds out only when it asks. A small WorkManager
   job now asks, and reports a token that changed. It opens no session, fetches no in-app messages,
@@ -69,8 +75,7 @@ nobody has to update.
   logout waits until the server has taken the logout, or it would unsubscribe the person who left. The
   registration is tried again when the app is used, after a wait of its own of up to 7.5 minutes.
 - **An opt-out made offline was dropped after seven days.** It now stays queued until it is delivered.
-  While it cannot be sent, for example on a phone without a push token, it delays nothing else and
-  does not wake the app.
+  While it cannot be sent, it delays nothing else and does not wake the app.
 - **`handlePushData()` answered `false` for an Arsel push without a message.** The backend's weekly
   silent check carries only `arsel_v`, so an app with its own `FirebaseMessagingService` could show it
   as a blank notification. Nothing is shown for it, no delivery is reported and no session starts.

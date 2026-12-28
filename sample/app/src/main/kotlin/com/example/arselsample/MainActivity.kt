@@ -2,6 +2,7 @@ package com.example.arselsample
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
@@ -134,6 +135,9 @@ class MainActivity : AppCompatActivity() {
         root.addView(
             button("Run the merge proof (track → identify → track)", ::runMergeProof),
         )
+
+        root.addView(sectionRule())
+        root.addView(button("Open the inbox") { startActivity(Intent(this, InboxActivity::class.java)) })
 
         root.addView(label("FCM registration token"))
         tokenView = mono(selectable = true).apply { text = "(loading…)" }.also { root.addView(it) }
