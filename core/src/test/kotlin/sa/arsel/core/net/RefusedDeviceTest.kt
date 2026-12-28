@@ -70,6 +70,24 @@ class RefusedDeviceTest {
         assertEquals("nothing left to say", 2, backend.registrations().size)
     }
 
+    /** A server from before the inbox answers 400, and the phone must not ask it without end. */
+    @Test
+    fun `an older server is asked a few times per opening by a phone without a token`() {
+        backend.tokenIsRequired = true
+        repeat(30 * 24) {
+            pass(3_600_000)
+            Registry.controller.syncDeviceState()
+            Arsel.inbox.refresh()
+            Arsel.track("hour$it")
+            run()
+        }
+
+        assertEquals(DAYS_30_HOURS, events("hour").size)
+        assertEquals(0, wakeUps)
+        assertTrue("${backend.registrations().size}", backend.registrations().size <= 2 * DAYS_30_HOURS)
+        assertEquals(0, backend.calls.count { it.path.contains("/app-inbox/") })
+    }
+
     @Test
     fun `with push switched off the phone registers at once and its token waits`() {
         backend.pushIsOff = true

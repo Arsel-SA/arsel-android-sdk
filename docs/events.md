@@ -142,7 +142,7 @@ them.
 | --- | --- |
 | `2xx` | delivered |
 | `408`, `429`, `5xx` | retryable |
-| `404` | retryable — an org whose push channel isn't switched on yet answers this, and giving up would strand an install that would have worked tomorrow. Events and an opt-out behind a refused registration still go out at their usual pace; the registration is tried again when the app is used, up to 7.5 minutes apart |
+| `404` | retryable. An org whose push channel isn't switched on yet answers this to a push token. The device then registers without it, for the inbox and in-app messages. Events and an opt-out go out at their usual pace; the token is tried again when the app is used, up to 7.5 minutes apart |
 | no response (offline, DNS, TLS) | retryable |
 | `404` on a device route, with the plain message `Not Found` | the device registers again, and gets a new installation id if the server gives no secret for the old one |
 | any other `404`, `401` or `403` on a device route | the request stays queued and is tried again when the app is used; others go past it without waiting |

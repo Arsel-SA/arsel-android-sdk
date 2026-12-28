@@ -52,7 +52,7 @@ public class ArselInbox internal constructor() {
     }
 
     private fun started(block: (InboxEngine) -> Unit) {
-        val engine = this.engine ?: return run { Log.w("Arsel", "SDK not initialized — call Arsel.initialize() first") }
+        val engine = this.engine ?: return run { Log.w("Arsel", "SDK not initialized, call Arsel.initialize() first") }
         runCatching { block(engine) }.onFailure { Log.e("Arsel", "inbox call failed", it) }
     }
 }

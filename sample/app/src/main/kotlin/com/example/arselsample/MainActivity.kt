@@ -155,7 +155,7 @@ class MainActivity : AppCompatActivity() {
             note(
                 "Never press this and everything above still works. That is the point: on a fresh " +
                     "install, track() and identify() build a contact with a real event history " +
-                    "while enablementStatus stays NOT_DETERMINED and no subscription row exists.",
+                    "while enablementStatus stays NOT_DETERMINED. The inbox works too.",
             ),
         )
         root.addView(

@@ -34,7 +34,7 @@ vendors, no ad networks.
 This goes out for every app that starts the SDK, also without push: the inbox and in-app messages need
 the registration. `deviceToken` is only there when the app has one.
 
-### With the inbox — `GET …/app-inbox/messages`, `POST …/app-inbox/actions`
+### With the inbox: `GET …/app-inbox/messages`, `POST …/app-inbox/actions`
 
 The `installationId`, the `anonymousId`, and for each card the person used: its id, what they did
 (`viewed`/`read`/`clicked`/`deleted`), the button and the time.
