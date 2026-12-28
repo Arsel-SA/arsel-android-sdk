@@ -41,6 +41,10 @@ stays compatible with every released SDK version, so nobody has to update.
   the registration of a live phone, and the phone finds out only when it asks. A small WorkManager
   job now asks, and reports a token that changed. It opens no session, fetches no in-app messages,
   shows nothing, and does not run in an app without Firebase or after an opt-out.
+- **Firebase installation IDs are accepted as the push address.** An app that switches on
+  `firebase_messaging_installation_id_enabled` (Firebase Messaging 25.1.0 and later) gets no token any
+  more, so its devices had no push address. Leave the setting off until sending to such an ID has been
+  tested with Arsel. Older Firebase versions work as before.
 
 ### Fixed
 

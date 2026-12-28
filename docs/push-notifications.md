@@ -182,6 +182,11 @@ override fun onNewToken(token: String) {
     // your logic
 }
 
+// Firebase Messaging 25.1.0 and later, in place of onNewToken when installation IDs are switched on.
+override fun onRegistered(installationId: String) {
+    Arsel.setPushToken(installationId)
+}
+
 override fun onMessageReceived(message: RemoteMessage) {
     if (!Arsel.handlePushData(applicationContext, message.data)) {
         // your push
@@ -208,9 +213,20 @@ installs whose `onNewToken` already fired before you added Arsel — that callba
 Google can drop the registration of a phone that is still in use, and the phone finds out only when
 the app asks for its token. Firebase asks by itself when the app starts, so the SDK adds a WorkManager
 job (`arsel_token_refresh`) for phones where nobody opens it. About once a week it asks Firebase for
-the token and reports one that changed. Your `Application.onCreate` runs when Android starts the
-process for it. The job needs `Arsel.initialize` there, and is not scheduled without Firebase or
-after `optOut()`.
+the token and reports one that changed. It is not scheduled without Firebase or after `optOut()`.
+
+**Call `Arsel.initialize` in `Application.onCreate`.** Android starts your process for this job without
+opening an Activity. Initialized from an Activity, the SDK is not running then and the check does
+nothing.
+
+## Firebase installation IDs
+
+From Firebase Messaging 25.1.0 an app can switch on `firebase_messaging_installation_id_enabled` in its
+manifest. Firebase then hands out installation IDs through `onRegistered` instead of tokens through
+`onNewToken`. The SDK takes either, at startup and in the weekly check.
+
+**Leave the setting off for now.** Sending to an installation ID has not been tested with Arsel yet.
+Without the setting nothing changes, whatever Firebase version your app uses.
 
 ## Testing
 

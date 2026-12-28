@@ -58,7 +58,7 @@ public object Arsel {
     @Volatile
     private var configError: String? = null
 
-    /** Idempotent. Call once from Application.onCreate(). */
+    /** Idempotent. Call once from Application.onCreate(): Android also starts the app without an Activity. */
     @JvmStatic
     public fun initialize(
         context: Context,
@@ -262,7 +262,10 @@ public object Arsel {
             Registry.controller.flushNow()
         }
 
-    /** Usually automatic via ArselPushService.onNewToken; public for hosts with their own service. */
+    /**
+     * Usually automatic via ArselPushService; public for hosts with their own service. Takes what
+     * Firebase hands to `onNewToken`, or to `onRegistered` in an app that uses installation IDs.
+     */
     @JvmStatic
     public fun setPushToken(token: String): Unit =
         guarded {

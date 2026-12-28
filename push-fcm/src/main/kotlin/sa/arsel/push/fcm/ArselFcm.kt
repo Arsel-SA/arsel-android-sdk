@@ -20,8 +20,26 @@ internal object FcmBridgeImpl : Arsel.FcmBridge {
         runCatching {
             FirebaseMessaging.getInstance().token
                 .addOnSuccessListener { token -> token?.let { Arsel.setPushToken(it) } }
-                .addOnFailureListener { Log.w(TAG, "FCM token fetch failed", it) }
+                .addOnFailureListener {
+                    if (it is IllegalStateException) {
+                        requestInstallationId()
+                    } else {
+                        Log.w(TAG, "FCM token fetch failed", it)
+                    }
+                }
         }.onFailure { Log.w(TAG, "FCM token request failed", it) }
+    }
+
+    /**
+     * The app switched `firebase_messaging_installation_id_enabled` on (Firebase Messaging 25.1.0), and
+     * Firebase then gives no tokens. The ID arrives in [ArselPushService.onRegistered], also when it is
+     * the one we have. An older Firebase has no such method and never gets here with that setting.
+     */
+    private fun requestInstallationId() {
+        runCatching {
+            FirebaseMessaging.getInstance().register()
+                .addOnFailureListener { Log.w(TAG, "FCM registration failed", it) }
+        }.onFailure { Log.w(TAG, "FCM registration request failed", it) }
     }
 }
 

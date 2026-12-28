@@ -14,9 +14,16 @@ import sa.arsel.core.Arsel
  * so the SDK can never crash the host.
  */
 public class ArselPushService : FirebaseMessagingService() {
+    @Suppress("OVERRIDE_DEPRECATION")
     override fun onNewToken(token: String) {
         runCatching { Arsel.setPushToken(token) }
             .onFailure { Log.w(TAG, "onNewToken handling failed", it) }
+    }
+
+    /** Instead of [onNewToken] where the app uses Firebase installation IDs. An older Firebase never calls it. */
+    override fun onRegistered(installationId: String) {
+        runCatching { Arsel.setPushToken(installationId) }
+            .onFailure { Log.w(TAG, "onRegistered handling failed", it) }
     }
 
     override fun onMessageReceived(message: RemoteMessage) {

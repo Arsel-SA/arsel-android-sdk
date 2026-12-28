@@ -97,7 +97,7 @@ Work down this list:
 
 | Check | |
 | --- | --- |
-| `hasPushToken = false` | Firebase never handed one over. Check `google-services.json` matches your package name |
+| `hasPushToken = false` | Firebase never handed one over. Check `google-services.json` matches your package name. With your own `FirebaseMessagingService`, check that it calls `Arsel.setPushToken` |
 | `isRegistered = false` | Registration never confirmed. Check `lastResponseCode` |
 | `hasDeviceSecret = false` | The one-time secret was never captured, or was lost. The next successful registration gets a new one, under a new `installationId`; force it with `registerNow()` |
 | `enablementStatus = DENIED` | Permission not granted, or notifications switched off for the app |
