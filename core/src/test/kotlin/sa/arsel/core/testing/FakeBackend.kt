@@ -131,9 +131,10 @@ internal class FakeBackend : AutoCloseable {
             call.path.contains("/in-app/bundle") -> 200 to bundle()
             call.path == "/v1/events/send" -> 202 to "{}"
             isRegistration && registrationIsDown -> 500 to "{}"
-            isRegistration && tokenIsRequired && !hasToken -> 400 to "{}"
-            isRegistration && pushIsOff && hasToken ->
+            // An older server looks at push first, so it answers this without a token too.
+            isRegistration && pushIsOff && (hasToken || tokenIsRequired) ->
                 404 to """{"statusCode":404,"message":"Not Found"}"""
+            isRegistration && tokenIsRequired && !hasToken -> 400 to "{}"
             isRegistration -> {
                 val minted = if (secrets.containsKey(id)) "" else ""","deviceSecret":"secret-of-$id""""
                 secrets.putIfAbsent(id, "secret-of-$id")

@@ -52,10 +52,14 @@ internal class RequestQueue(
             .enqueueUniqueWork(UNIQUE_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, work)
     }
 
-    /** `KEEP`: what is saved is read when it runs, so one run sends every action made before it. */
+    /**
+     * `KEEP`: what is saved is read when it runs, so one run sends every action made before it. Not at once:
+     * an open app sends by itself, many marks in one request.
+     */
     fun scheduleInboxSync() {
         val work =
             OneTimeWorkRequestBuilder<InboxWorker>()
+                .setInitialDelay(INBOX_DELAY_SECONDS, TimeUnit.SECONDS)
                 .setConstraints(
                     Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
                 )
@@ -84,5 +88,6 @@ internal class RequestQueue(
     companion object {
         const val UNIQUE_WORK = "arsel_push_sync"
         private const val BACKOFF_SECONDS = 10L
+        private const val INBOX_DELAY_SECONDS = 10L
     }
 }

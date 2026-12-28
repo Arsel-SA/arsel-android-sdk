@@ -1,5 +1,7 @@
 package sa.arsel.core.inbox
 
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import java.util.concurrent.CopyOnWriteArraySet
 
@@ -10,7 +12,9 @@ import java.util.concurrent.CopyOnWriteArraySet
  * Every call returns at once and works offline. Before [sa.arsel.core.Arsel.initialize] the inbox is
  * empty and the calls do nothing, but a listener added then is told once there is something to show.
  */
-public class ArselInbox internal constructor() {
+public class ArselInbox internal constructor(
+    private val main: (() -> Unit) -> Unit = { Handler(Looper.getMainLooper()).post(it) },
+) {
     @Volatile
     internal var engine: InboxEngine? = null
 
@@ -22,10 +26,16 @@ public class ArselInbox internal constructor() {
 
     /**
      * Ask the server now, for example when the inbox opens or the user pulls to refresh. The SDK also
-     * asks by itself when the app comes to the foreground and after `identify()`.
+     * asks by itself when the app comes to the foreground and after a login. The callback
+     * always answers: false before `initialize()`, and while the phone still has to register.
      */
     @JvmOverloads
-    public fun refresh(callback: ArselInboxRefreshCallback? = null): Unit = started { it.sync(InboxEngine.Reason.USER, callback) }
+    public fun refresh(callback: ArselInboxRefreshCallback? = null) {
+        engine?.let { return it.sync(InboxEngine.Reason.USER, callback) }
+        Log.w("Arsel", "SDK not initialized, call Arsel.initialize() first")
+        val answer = callback ?: return
+        main { runCatching { answer.onComplete(false) }.onFailure { Log.e("Arsel", "an inbox callback threw", it) } }
+    }
 
     /** Call it when the card is on the screen: only your app knows. */
     public fun markViewed(cardId: String): Unit = started { it.act(cardId, InboxState.VIEWED) }

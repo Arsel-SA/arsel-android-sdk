@@ -32,7 +32,7 @@ internal class InboxEngine(
     private val main: (() -> Unit) -> Unit,
     /** Queues a registration when the server does not have this phone, or not as this person's. */
     private val register: () -> Unit,
-    /** Has [sendUnsent] called once there is a network, whether or not the app is still open. */
+    /** Has [onNetwork] called once there is a network, whether or not the app is still open. */
     private val whenOnline: () -> Unit,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
@@ -48,11 +48,15 @@ internal class InboxEngine(
     }
 
     private val lock = Any()
-    private var state: InboxState? = InboxState.fromJson(runCatching { file.readText() }.getOrNull())
+
+    /** The marks made since [file] was written, a line each: one mark must not write all cards again. */
+    private val marks = File(file.path + ".marks")
+    private var state: InboxState? = load()
     private var running = false
     private var next: Reason? = null
     private var waiting = emptyList<ArselInboxRefreshCallback>()
     private var retry: Job? = null
+    private var isSendPlanned = false
 
     /** What the listeners were last told. Main thread only. */
     private var told: List<Any?>? = null
@@ -65,9 +69,15 @@ internal class InboxEngine(
             state?.takeIf { it.owner == owner } ?: InboxState(owner)
         }
 
+    private fun load(): InboxState? {
+        val saved = InboxState.fromJson(runCatching { file.readText() }.getOrNull())
+        return saved?.withMarks(runCatching { marks.readLines() }.getOrDefault(emptyList()))
+    }
+
     /** False when somebody else uses the phone by now, or there was nothing to change. */
     private fun change(
         owner: String,
+        persist: (InboxState) -> Unit = ::save,
         fn: (InboxState) -> InboxState,
     ): Boolean {
         synchronized(lock) {
@@ -75,19 +85,26 @@ internal class InboxEngine(
             val after = if (before.owner == owner) fn(before) else before
             if (after === before) return false
             state = after
-            save(after.toJson())
+            persist(after)
         }
         announce()
         return true
     }
 
     /** A new file, then a rename: a kill in between leaves the old list, never half of one. */
-    private fun save(json: String) {
+    private fun save(state: InboxState) {
         runCatching {
             val new = File(file.path + ".new")
-            new.writeText(json)
+            new.writeText(state.toJson())
             check(new.renameTo(file)) { "rename failed" }
+            marks.delete()
         }.onFailure { log.w("the inbox could not be saved", it) }
+    }
+
+    /** With the system before the call returns, so it outlives the app. A new line first: the last may be cut short. */
+    private fun saveMark(state: InboxState) {
+        runCatching { marks.appendText("\n${state.actions.last().toJson()}") }
+            .onFailure { log.w("the mark could not be saved", it) }
     }
 
     fun snapshot(): ArselInboxSnapshot = current().view(clock())
@@ -123,12 +140,17 @@ internal class InboxEngine(
         type: String,
         buttonId: String? = null,
     ) {
-        if (!change(store.anonymousId) { it.act(cardId, type, clock(), buttonId) }) return
+        if (!change(store.anonymousId, ::saveMark) { it.act(cardId, type, clock(), buttonId) }) return
+        // One send for all marks of a short time: the server counts requests.
+        synchronized(lock) {
+            if (isSendPlanned) return
+            isSendPlanned = true
+        }
         // Before the attempt: the app may be gone by the time a dead network gives up.
         whenOnline()
-        // A short wait, so scrolling past ten cards is one request.
         scope.launch {
             delay(ACTION_DELAY_MS)
+            synchronized(lock) { isSendPlanned = false }
             sync()
         }
     }
@@ -139,10 +161,11 @@ internal class InboxEngine(
             synchronized(lock) {
                 retry?.cancel()
                 file.delete()
+                marks.delete()
                 state.also { state = null }
             }
         announce()
-        if (last != null && last.owner != store.anonymousId && !last.isWaiting(clock())) sendForLast(last)
+        if (last != null && last.owner != store.anonymousId && (last.isUnanswered || !last.isWaiting(clock()))) sendForLast(last)
     }
 
     /**
@@ -163,23 +186,28 @@ internal class InboxEngine(
 
     fun onForeground() {
         announce() // a card may have expired meanwhile
+        networkMayBeBack()
         sync()
     }
 
+    /** A wait that nothing but a dead network caused is over. One the server asked for stays. Not worth a write. */
+    private fun networkMayBeBack() = change(store.anonymousId, persist = {}) { it.networkMayBeBack() }
+
     /** A registration went through: the server has this phone, as the person using it. */
     fun onRegistered() {
+        networkMayBeBack()
         if (current().unsent.isNotEmpty()) whenOnline()
         sync(Reason.CHANGED)
     }
 
-    /** For the worker, which ends when this returns. True when nothing is left to send. */
-    suspend fun sendUnsent(): Boolean {
-        if (current().unsent.isNotEmpty()) {
-            val done = CompletableDeferred<Unit>()
-            sync { done.complete(Unit) }
-            done.await()
-        }
-        return current().unsent.isEmpty()
+    /** For the worker, which ends when this returns. True when nothing is left to send or to ask for. */
+    suspend fun onNetwork(): Boolean {
+        val start = current()
+        if (start.unsent.isEmpty() && !start.isUnanswered) return true
+        networkMayBeBack()
+        val done = CompletableDeferred<Boolean>()
+        sync { done.complete(it) }
+        return done.await() && current().unsent.isEmpty()
     }
 
     // --- sync ---
@@ -225,7 +253,11 @@ internal class InboxEngine(
             }
         }
         val age = start.fetchedAtMs?.let { clock() - it }
-        if (reason == Reason.DUE && age != null && age in 0 until start.ttlMs) return true
+        if (reason == Reason.DUE && age != null && age in 0 until start.ttlMs) {
+            // The server took what was sent, so whatever went wrong before is over.
+            if (start.unsent.isNotEmpty()) change(owner) { it.answered() }
+            return true
+        }
 
         val before = current().takeIf { it.owner == owner } ?: return false
         val known = before.actions.filter { it.sent }.map { it.id }.toSet()
@@ -243,7 +275,9 @@ internal class InboxEngine(
         val page = json(res)
         val isList = res.result == ApiClient.Result.SUCCESS && page?.optJSONArray("messages") != null
         if (!isList || isSomebodyElses(page)) return backOff(owner, res)
-        return change(owner) { it.withPage(page, known, clock()) }
+        // Read here: on the main thread, or under the lock, a long list would hold up the app.
+        val cards = InboxPage(page.getJSONArray("messages")).also { it.load() }
+        return change(owner) { it.withPage(page, cards, known, clock()) }
     }
 
     /** Null when the batch is settled, else the answer that stopped it. */
@@ -259,7 +293,7 @@ internal class InboxEngine(
             return send(owner, left) ?: send(owner, right)
         }
         if (!isRefused && res.result != ApiClient.Result.SUCCESS) return res
-        change(owner) { it.sent(batch.map { action -> action.id }.toSet()).answered() }
+        change(owner) { it.sent(batch.map { action -> action.id }.toSet()) }
         return null
     }
 
@@ -281,6 +315,8 @@ internal class InboxEngine(
         val res = call(ApiClient(baseUrl, store.networkTimeoutMs, log), route(), headers(secret, owner))
         if (res.result == ApiClient.Result.SUCCESS) store.deviceAccepted()
         if (!ApiClient.isUnknownDevice(res)) return res
+        // The answer is late: the phone has another secret by now, or is getting one. [onRegistered] goes on.
+        if (store.deviceSecret != secret || store.secretRefused) return NOT_READY
         log.w("the inbox does not know this device, registering again")
         store.deviceRefused()
         store.secretRefused = true
@@ -321,10 +357,19 @@ internal class InboxEngine(
         owner: String,
         res: ApiClient.Response,
     ): Boolean {
+        val isUnanswered = res.code == ApiClient.CODE_NO_RESPONSE
         var waitMs = 0L
         change(owner) {
+            // What is left of a wait the server caused. An early refresh that fails does not end it.
+            val left = if (it.isWaiting(clock()) && !it.isUnanswered) it.waitFromMs + it.waitMs - clock() else 0
+            if (isUnanswered && left > 0) {
+                waitMs = left
+                return@change it.copy(throttled = if (it.throttled > 0) it.throttled + 1 else 0)
+            }
+            // The first answer after a time offline starts over: the server is not to blame for that time.
+            val failures = if (it.isUnanswered && !isUnanswered) 0 else it.failures
             val isThrottled = res.code == HTTP_TOO_MANY_REQUESTS
-            waitMs =
+            val next =
                 when {
                     // The server's number is another one for every phone. One of our own would bring them back together.
                     isThrottled -> {
@@ -333,9 +378,16 @@ internal class InboxEngine(
                     }
                     // The server does not have the route yet.
                     res.code == HTTP_NOT_FOUND || res.code == HTTP_BAD_REQUEST -> HOUR_MS
-                    else -> maxOf(minOf(FIRST_WAIT_MS shl it.failures.coerceAtMost(MAX_DOUBLINGS), HOUR_MS), res.retryAfterMs ?: 0)
+                    else -> maxOf(minOf(FIRST_WAIT_MS shl failures.coerceAtMost(MAX_DOUBLINGS), HOUR_MS), res.retryAfterMs ?: 0)
                 }
-            it.copy(failures = it.failures + 1, throttled = if (isThrottled) it.throttled + 1 else 0, waitMs = waitMs, waitFromMs = clock())
+            waitMs = maxOf(next, left)
+            it.copy(
+                failures = failures + 1,
+                throttled = if (isThrottled || (left > 0 && it.throttled > 0)) it.throttled + 1 else 0,
+                waitMs = waitMs,
+                waitFromMs = clock(),
+                isUnanswered = isUnanswered,
+            )
         }
         if (waitMs in 1 until HOUR_MS) {
             synchronized(lock) {
@@ -347,6 +399,8 @@ internal class InboxEngine(
                     }
             }
         }
+        // The timer does not know when the network is back.
+        if (isUnanswered) whenOnline()
         return false
     }
 
@@ -362,7 +416,7 @@ internal class InboxEngine(
         const val MAX_DOUBLINGS = 10
         const val THROTTLED_MIN_MS = 30_000L
         const val THROTTLED_MAX_MS = 300_000L
-        const val ACTION_DELAY_MS = 500L
+        const val ACTION_DELAY_MS = 2_000L
         const val HTTP_BAD_REQUEST = 400
         const val HTTP_NOT_FOUND = 404
         const val HTTP_TOO_LARGE = 413

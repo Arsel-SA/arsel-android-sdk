@@ -15,7 +15,7 @@ internal class InboxWorker(
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result =
         when {
-            Arsel.inbox.engine?.sendUnsent() ?: true -> Result.success()
+            Arsel.inbox.engine?.onNetwork() ?: true -> Result.success()
             runAttemptCount < MAX_ATTEMPTS -> Result.retry()
             // Still saved. The next app open sends it.
             else -> Result.failure()

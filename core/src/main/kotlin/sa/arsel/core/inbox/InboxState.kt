@@ -34,13 +34,38 @@ internal class InboxAction(
     }
 }
 
+/** What only a new list changes. Copies of the state share it, or every mark would read and write all cards again. */
+internal class InboxPage(private val messages: JSONArray) {
+    fun load() {
+        json
+        cards
+        done
+    }
+
+    val json: String by lazy { messages.toString() }
+
+    val cards: List<ArselInboxCard> by lazy {
+        (0 until messages.length()).mapNotNull { runCatching { InboxState.parseCard(messages.optJSONObject(it)) }.getOrNull() }
+    }
+
+    /** "card type" for what the server knows already. */
+    val done: Set<Pair<String, String>> by lazy {
+        (0 until messages.length()).mapNotNull(messages::optJSONObject).flatMap { card ->
+            val id = card.text("id") ?: return@flatMap emptyList()
+            val types = listOf(InboxState.VIEWED, InboxState.READ, InboxState.CLICKED)
+            // A click says that it was read, and that it was viewed.
+            types.take(types.indexOfLast { card.text("${it}At") != null } + 1).map { id to it }
+        }.toSet()
+    }
+}
+
 /** The last list from the server, what was done to it here, and whose it is. Immutable. */
 internal data class InboxState(
     /** The anonymous id: the server ties an inbox to the phone and this, never to the external id. */
     val owner: String,
     val version: String? = null,
     /** As the server sent it, so an update of the SDK can read what this version ignores. */
-    val messages: JSONArray = JSONArray(),
+    val page: InboxPage = InboxPage(JSONArray()),
     val actions: List<InboxAction> = emptyList(),
     val fetchedAtMs: Long? = null,
     val ttlMs: Long = 0,
@@ -51,10 +76,10 @@ internal data class InboxState(
     val throttled: Int = 0,
     val waitMs: Long = 0,
     val waitFromMs: Long = 0,
+    /** Nothing answered. Such a wait ends as soon as there may be a network again. */
+    val isUnanswered: Boolean = false,
 ) {
-    private val cards: List<ArselInboxCard> by lazy {
-        (0 until messages.length()).mapNotNull { runCatching { parseCard(messages.optJSONObject(it)) }.getOrNull() }
-    }
+    private val cards get() = page.cards
 
     val unsent: List<InboxAction> get() = actions.filter { !it.sent }
 
@@ -82,38 +107,49 @@ internal data class InboxState(
         nowMs: Long,
         buttonId: String?,
     ): InboxState =
-        if (cards.none { it.id == cardId } || actions.any { it.cardId == cardId && it.type == type }) {
+        if (cards.none { it.id == cardId } || (cardId to type) in page.done || actions.any { it.cardId == cardId && it.type == type }) {
             this
         } else {
             copy(actions = actions + InboxAction(UUID.randomUUID().toString(), cardId, type, nowMs, buttonId, sent = false))
         }
 
+    /** What was saved apart from the rest. A line cut short by a crash is left out. */
+    fun withMarks(lines: List<String>): InboxState {
+        val known = actions.map { it.id }.toSet()
+        val more = lines.mapNotNull { runCatching { InboxAction.fromJson(JSONObject(it)) }.getOrNull() }.filter { it.id !in known }
+        return if (more.isEmpty()) this else copy(actions = actions + more)
+    }
+
     fun sent(ids: Set<String>) = copy(actions = actions.map { if (it.id in ids) it.asSent() else it })
 
     /** [known]: what the server had been told BEFORE it was asked for this list. Dropping more would flick a read card back. */
     fun withPage(
-        page: JSONObject,
+        answer: JSONObject,
+        page: InboxPage,
         known: Set<String>,
         nowMs: Long,
     ) = copy(
-        version = page.text("version"),
-        messages = page.getJSONArray("messages"),
+        version = answer.text("version"),
+        page = page,
         actions = actions.filter { it.id !in known },
-        ttlMs = page.optLong("ttlSeconds").takeIf { it > 0 }?.times(1_000) ?: DEFAULT_TTL_MS,
-        skewMs = parseIso(page.text("serverTime"))?.minus(nowMs) ?: skewMs,
+        ttlMs = answer.optLong("ttlSeconds").takeIf { it > 0 }?.times(1_000) ?: DEFAULT_TTL_MS,
+        skewMs = parseIso(answer.text("serverTime"))?.minus(nowMs) ?: skewMs,
     ).fetched(nowMs)
 
     fun fetched(nowMs: Long) = copy(fetchedAtMs = nowMs).answered()
 
-    fun answered() = copy(failures = 0, throttled = 0, waitMs = 0)
+    fun answered() = copy(failures = 0, throttled = 0, waitMs = 0, isUnanswered = false)
+
+    fun networkMayBeBack() = if (isUnanswered && waitMs > 0) copy(waitMs = 0) else this
 
     fun toJson(): String =
         JSONObject()
-            .put("owner", owner).put("version", version).put("messages", messages)
+            .put("owner", owner).put("version", version)
             .put("actions", JSONArray().also { all -> actions.forEach { all.put(it.toJson()) } })
             .put("fetchedAtMs", fetchedAtMs).put("ttlMs", ttlMs).put("skewMs", skewMs)
             .put("failures", failures).put("throttled", throttled).put("waitMs", waitMs).put("waitFromMs", waitFromMs)
-            .toString()
+            .put("unanswered", isUnanswered)
+            .toString().dropLast(1) + ""","messages":${page.json}}"""
 
     companion object {
         const val VIEWED = "viewed"
@@ -132,7 +168,7 @@ internal data class InboxState(
                 InboxState(
                     owner = o.getString("owner"),
                     version = o.text("version"),
-                    messages = o.optJSONArray("messages") ?: JSONArray(),
+                    page = InboxPage(o.optJSONArray("messages") ?: JSONArray()),
                     actions =
                         (0 until actions.length()).mapNotNull {
                             runCatching {
@@ -148,11 +184,12 @@ internal data class InboxState(
                     throttled = o.optInt("throttled"),
                     waitMs = o.optLong("waitMs"),
                     waitFromMs = o.optLong("waitFromMs"),
+                    isUnanswered = o.optBoolean("unanswered"),
                 )
             }.getOrNull()
 
         /** Null leaves out this card only. */
-        private fun parseCard(card: JSONObject?): ArselInboxCard? {
+        fun parseCard(card: JSONObject?): ArselInboxCard? {
             val content = card?.optJSONObject("content") ?: return null
             val buttons = content.optJSONArray("buttons") ?: JSONArray()
             val data = card.optJSONObject("data") ?: JSONObject()

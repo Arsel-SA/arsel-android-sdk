@@ -167,12 +167,14 @@ public object Arsel {
             // Somebody else logs in without a logout in between: the same as a logout first, or this
             // device stays on the previous person's contact and keeps receiving their messages.
             if (Registry.state.isSomebodyElse(id)) forgetPerson()
+            // An app may name the same person at every start. Only a login is worth a new list.
+            val isLogin = id != null && id != Registry.store.externalId
             Registry.state.setAssertedIdentity(externalId = id, email = mail, phoneNumber = phone)
             // Sent immediately rather than waiting for the host's next track(): the merge is what the
             // caller asked for, and deferring it would leave the two contacts split until something
             // unrelated happens to fire.
             Registry.events.trackReserved(EventBodies.EVENT_IDENTIFY)
-            Registry.inbox.sync(InboxEngine.Reason.CHANGED)
+            Registry.inbox.sync(if (isLogin) InboxEngine.Reason.CHANGED else InboxEngine.Reason.DUE)
         }
 
     /**

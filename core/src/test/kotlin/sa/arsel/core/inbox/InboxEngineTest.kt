@@ -302,8 +302,8 @@ class InboxEngineTest {
         store.baseUrl = "http://127.0.0.1:1"
         inbox.markRead("1")
         inbox.delete("2")
-        assertEquals("asked for before the attempt", 2, workAsked)
-        assertFalse(sendUnsent())
+        assertEquals("asked for before the attempt, once for both", 1, workAsked)
+        assertFalse(onNetwork())
 
         engine = started() // the app was killed
         assertEquals(listOf("1"), shown())
@@ -312,9 +312,46 @@ class InboxEngineTest {
 
         store.baseUrl = url
         now += HOUR
-        assertTrue(sendUnsent())
+        assertTrue(onNetwork())
         assertEquals(0, unsent())
         assertEquals(2, backend.calls.last { it.path.endsWith("/actions") }.body.getJSONArray("actions").length())
+    }
+
+    @Test
+    fun `a mark is on disk when the call returns, without writing the list again`() {
+        answer(cardOf("1"), cardOf("2"))
+        refresh()
+        val list = file.readText()
+        store.baseUrl = "http://127.0.0.1:1"
+        inbox.markRead("1")
+        assertEquals(list, file.readText())
+        File(file.path + ".marks").appendText("{\"id\":\"cut sh")
+
+        engine = started() // killed right after
+        assertEquals(1, inbox.snapshot.unreadCount)
+        inbox.markRead("2")
+        engine = started()
+        assertEquals(0, inbox.snapshot.unreadCount)
+        logout()
+        assertEquals(emptyList<String>(), folder.root.list()!!.toList())
+    }
+
+    @Test
+    fun `a mark the server already has is not sent again`() {
+        val at = "\"2026-12-01T11:00:00.000Z\""
+        answer(
+            cardOf("seen", ""","viewedAt":$at"""),
+            cardOf("read", ""","viewedAt":$at,"readAt":$at"""),
+            cardOf("tapped", ""","clickedAt":$at"""),
+        )
+        refresh()
+        listOf("seen", "read", "tapped").forEach(inbox::markViewed)
+        listOf("read", "tapped").forEach(inbox::markRead)
+        inbox.markClicked("tapped")
+        assertEquals(0, workAsked)
+
+        inbox.markRead("seen")
+        assertEquals(1, workAsked)
     }
 
     @Test
@@ -331,7 +368,7 @@ class InboxEngineTest {
             if ("7" in ids || ids.size > MOST_ACTIONS) Answer(400, "{}") else Answer(200, "{}").also { taken += ids }
         }
         repeat(60) { inbox.markRead("${it + 1}") }
-        assertTrue(sendUnsent())
+        assertTrue(onNetwork())
         assertEquals((1..60).map { "$it" }.toSet() - "7", taken)
     }
 
@@ -475,9 +512,11 @@ class InboxEngineTest {
 
     @Test
     fun `before initialize the inbox is empty and calls do nothing`() {
-        val early = ArselInbox()
+        val early = ArselInbox(main = { it() })
         early.addListener { }
-        early.refresh()
+        val answers = mutableListOf<Boolean>()
+        early.refresh { answers += it }
+        assertEquals(listOf(false), answers)
         early.markRead("1")
         assertEquals(0, early.snapshot.cards.size)
     }
@@ -520,7 +559,7 @@ class InboxEngineTest {
 
     private fun refreshLater() = CountDownLatch(1).also { done -> inbox.refresh { done.countDown() } }
 
-    private fun sendUnsent() = runBlocking { engine.sendUnsent() }
+    private fun onNetwork() = runBlocking { engine.onNetwork() }
 
     private fun waitFor(condition: () -> Boolean) {
         repeat(POLLS) { if (!condition()) Thread.sleep(POLL_MS) }
