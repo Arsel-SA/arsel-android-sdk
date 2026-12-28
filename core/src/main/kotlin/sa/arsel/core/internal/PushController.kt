@@ -15,6 +15,7 @@ import sa.arsel.core.model.EngagementRecord
 import sa.arsel.core.model.QueuedRequest
 import sa.arsel.core.net.RequestQueue
 import sa.arsel.core.state.StateManager
+import sa.arsel.core.store.ArselStore
 import java.util.UUID
 
 /**
@@ -73,6 +74,13 @@ internal class PushController(
         launchGuarded("registration") { register(force = true) }
     }
 
+    /** Keep the push token alive on a phone nobody opens the app on. Not for somebody who opted out. */
+    fun keepTokenFresh() {
+        launchGuarded("token refresh scheduling") {
+            if (state.optedOut) queue.cancelTokenRefresh() else queue.scheduleTokenRefresh()
+        }
+    }
+
     /** Durable, non-resurrectable opt-out. */
     fun unsubscribe() {
         engagements.flushNow()
@@ -84,6 +92,7 @@ internal class PushController(
                 authMode = AuthMode.DEVICE,
             ),
         )
+        queue.cancelTokenRefresh()
     }
 
     fun engagement(record: EngagementRecord) {
@@ -188,7 +197,7 @@ internal class PushController(
 
     private companion object {
         const val DEDUPE_REGISTER = "register"
-        const val DEDUPE_UNSUBSCRIBE = "unsubscribe"
+        const val DEDUPE_UNSUBSCRIBE = ArselStore.DEDUPE_UNSUBSCRIBE
         const val DEDUPE_STATE = "state"
     }
 }

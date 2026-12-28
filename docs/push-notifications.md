@@ -203,6 +203,15 @@ Keep the SDK's App Startup `InitializationProvider` merged in (don't remove it w
 `tools:node="remove"`). It is how `initialize()` fetches the current FCM token, which matters for
 installs whose `onNewToken` already fired before you added Arsel — that callback won't fire again.
 
+## The weekly token check
+
+Google can drop the registration of a phone that is still in use, and the phone finds out only when
+the app asks for its token. Firebase asks by itself when the app starts, so the SDK adds a WorkManager
+job (`arsel_token_refresh`) for phones where nobody opens it. About once a week it asks Firebase for
+the token and reports one that changed. Your `Application.onCreate` runs when Android starts the
+process for it. The job needs `Arsel.initialize` there, and is not scheduled without Firebase or
+after `optOut()`.
+
 ## Testing
 
 1. `Arsel.registerNow()` then `Log.d(TAG, Arsel.diagnostics().toString())`

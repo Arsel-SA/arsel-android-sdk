@@ -237,6 +237,7 @@ internal class PushSyncWorker(
             log: ArselLog,
         ) {
             req.commitHash?.let { store.lastRegisteredHash = it }
+            if (req.dedupeKey == ArselStore.DEDUPE_UNSUBSCRIBE) store.subscriptionStatus = ArselStore.STATUS_REVOKED
             // Only ever set: the binding lives on the backend, and a later anonymous
             // re-registration does not undo it. Clearing it is [ArselStore.clearIdentity]'s alone.
             // Registration is the only unauthenticated request, so AuthMode.NONE is what keys the

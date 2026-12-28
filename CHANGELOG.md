@@ -10,6 +10,14 @@ version: additive changes ship as minor releases, and anything breaking waits fo
 
 ## [Unreleased]
 
+### Added
+
+- **The push token is checked about once a week, even if nobody opens the app.** Google can drop
+  the registration of a live phone, and the phone finds out only when it asks. A small WorkManager
+  job now asks, and reports a token that changed. It opens no session, fetches no in-app messages,
+  shows nothing, and does not run in an app without Firebase or after an opt-out. The app's process
+  starts for a moment when it runs.
+
 ### Fixed
 
 - **Large in-app answers were cut off.** Only the first 4096 characters were read, so a device with
