@@ -74,9 +74,10 @@ internal class PushController(
     /**
      * The inbox and in-app messages need a registration and no push token, so a phone without one
      * registers too. Where a token is on its way it gets a moment, so that one registration carries both.
+     * Not on a phone that registered without one before: a logout there should not take seconds.
      */
     private suspend fun tokenArrives(): Boolean {
-        if (!state.needsRegistration()) {
+        if (!state.needsRegistration() || state.registeredWithoutToken) {
             requestPushToken()
             return false
         }

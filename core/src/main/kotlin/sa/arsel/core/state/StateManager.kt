@@ -41,6 +41,9 @@ internal class StateManager(private val store: ArselStore) {
     /** See [ArselStore.optedOut]. */
     val optedOut: Boolean get() = store.optedOut
 
+    /** See [ArselStore.registeredWithoutToken]. */
+    val registeredWithoutToken: Boolean get() = store.registeredWithoutToken
+
     /** Whether [externalId] names a person other than the one stored. The first login does not. */
     fun isSomebodyElse(externalId: String?): Boolean {
         val stored = store.externalId

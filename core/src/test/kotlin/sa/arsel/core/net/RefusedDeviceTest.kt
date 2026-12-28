@@ -142,6 +142,26 @@ class RefusedDeviceTest {
     }
 
     @Test
+    fun `a phone Firebase gives no token waits for one only the first time`() {
+        Arsel.fcmBridge =
+            object : Arsel.FcmBridge {
+                override fun requestCurrentToken() = Unit
+            }
+        try {
+            Registry.controller.syncDeviceState()
+            run()
+            assertEquals(1, backend.registrations().size)
+            val before = System.nanoTime()
+            Arsel.reset()
+            run()
+            assertTrue(System.nanoTime() - before < 2_000_000_000L)
+            assertEquals(store.anonymousId, backend.registrations().last().body.getString("anonymousId"))
+        } finally {
+            Arsel.fcmBridge = null
+        }
+    }
+
+    @Test
     fun `an opt-out stays in force on a phone the server lost`() {
         listOf(false, true).forEach { onlyTheSecretIsLost ->
             Arsel.optOut()
