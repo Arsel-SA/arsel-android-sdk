@@ -106,7 +106,7 @@ internal class PushController(
         registrationMutex.withLock {
             val deviceToken = state.pushToken ?: return@withLock
             val device = DeviceInfo.collect(context, state.notificationPermissionRequested)
-            if (!force && state.hasReportedCurrentState(device)) return@withLock
+            if (!force && !state.needsRegistration() && state.hasReportedCurrentState(device)) return@withLock
 
             // Registration is the one call that cannot present a device secret: it is what mints it.
             queue.enqueue(

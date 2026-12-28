@@ -154,6 +154,9 @@ public object Arsel {
                 Registry.log.w("identify() needs at least one valid externalId, email or phoneNumber")
                 return@guarded
             }
+            // Somebody else logs in without a logout in between: the same as a logout first, or this
+            // device stays on the previous person's contact and keeps receiving their messages.
+            if (Registry.state.isSomebodyElse(id)) forgetPerson()
             Registry.state.setAssertedIdentity(externalId = id, email = mail, phoneNumber = phone)
             // Sent immediately rather than waiting for the host's next track(): the merge is what the
             // caller asked for, and deferring it would leave the two contacts split until something
@@ -275,11 +278,13 @@ public object Arsel {
      * Use [optOut] for a real opt-out.
      */
     @JvmStatic
-    public fun reset(): Unit =
-        guarded {
-            Registry.state.clearForLogout()
-            Registry.controller.syncDeviceState()
-        }
+    public fun reset(): Unit = guarded { forgetPerson() }
+
+    private fun forgetPerson() {
+        Registry.state.clearForLogout()
+        Registry.inApp.clearAudience()
+        Registry.controller.syncDeviceState()
+    }
 
     /**
      * Durable, user-initiated opt-out. The backend will not resurrect this installation on a later

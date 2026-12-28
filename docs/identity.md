@@ -134,6 +134,9 @@ Arsel.optOut()   // the user asked to stop receiving notifications
 
 These are not the same call and cannot be substituted for each other.
 
+`identify()` with an `externalId` other than the current one starts with the same steps as `reset()`,
+so an app that skips the logout does not leave the device with the previous person.
+
 | | `reset()` | `optOut()` |
 | --- | --- | --- |
 | Contact binding | cleared | untouched |

@@ -5,6 +5,7 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import org.json.JSONObject
 import sa.arsel.core.Registry
+import sa.arsel.core.internal.PushBodies
 import sa.arsel.core.log.ArselLog
 import sa.arsel.core.model.AuthMode
 import sa.arsel.core.model.QueuedRequest
@@ -195,7 +196,12 @@ internal class PushSyncWorker(
             // Registration is the only unauthenticated request, so AuthMode.NONE is what keys the
             // response capture. Reading every 2xx body would let an events-API ack — which also
             // carries a `status` field, spelling "accepted" — clobber the subscription status.
-            if (req.authMode == AuthMode.NONE) captureRegistration(store, body, log)
+            if (req.authMode == AuthMode.NONE) {
+                captureRegistration(store, body, log)
+                val sent = runCatching { JSONObject(req.body).optString(PushBodies.FIELD_ANONYMOUS_ID) }.getOrNull()
+                // The in-app messages waited for this: until now the server had the last person's.
+                if (store.confirmRebind(sent) && Registry.initialized) Registry.inApp.refresh(force = true)
+            }
         }
 
         /**

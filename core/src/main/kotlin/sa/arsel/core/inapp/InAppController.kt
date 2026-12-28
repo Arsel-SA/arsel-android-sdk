@@ -40,6 +40,11 @@ internal class InAppController(
     private var activeMessageId: String? = null
     private var suppressed = false
 
+    /** Goes up when the person changes. What was asked for or scheduled under an older value is thrown away. */
+    @Volatile
+    var audience = 0
+        private set
+
     /** Set once a display surface exists; absent in a host with no Activity lifecycle. */
     var presenter: ((InAppMessage) -> Unit)? = null
 
@@ -51,6 +56,15 @@ internal class InAppController(
             readSession()
         }
         if (refresh) refresh()
+    }
+
+    /** Logout. Local only, so nothing of the last person waits for a network. */
+    fun clearAudience() {
+        synchronized(lock) {
+            audience += 1
+            catalogue = null
+            store.inAppCatalogue = null
+        }
     }
 
     fun setSuppressed(value: Boolean) {
@@ -106,18 +120,24 @@ internal class InAppController(
         // Single-flight. The catalogue endpoint is throttled per ORG but not per device, so one
         // handset refetching in a loop can 429 every other device in the organization.
         if (!fetching.compareAndSet(false, true)) return
+        val asked = audience
         scope.launch {
             try {
-                fetchCatalogue()
+                fetchCatalogue(asked)
             } catch (t: Throwable) {
                 log.w("in-app catalogue refresh failed", t)
             } finally {
                 fetching.set(false)
+                // The refresh of the new person was turned away while this one was out.
+                if (asked != audience) refresh()
             }
         }
     }
 
-    private fun fetchCatalogue() {
+    private fun fetchCatalogue(asked: Int) {
+        // The server still answers with the last person's messages until it has heard of the logout.
+        // The registration that tells it is in the queue, and its success refreshes (PushSyncWorker).
+        if (store.rebindPending) return
         val secret = store.deviceSecret
         val baseUrl = store.baseUrl
         // No secret means registration has not completed. Silent by design: an org that has not
@@ -147,10 +167,11 @@ internal class InAppController(
 
         val parsed = InAppParser.parseCatalogue(response.body, clock()) ?: return
         synchronized(lock) {
+            if (asked != audience) return
             catalogue = parsed
             pruneState(parsed, clock())
+            store.inAppCatalogue = response.body
         }
-        store.inAppCatalogue = response.body
         persistState()
     }
 

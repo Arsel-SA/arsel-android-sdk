@@ -97,10 +97,18 @@ internal class ArselStore(private val prefs: SharedPreferences) {
             prefs.edit().putBoolean(KEY_INSTALL_REPORTED, v).commit()
         }
 
-    /** Logout. The old value is gone for good — that is the point. */
-    fun rotateAnonymousId(): Unit =
+    /** True from logout until the server confirms this device moved to the new anonymous contact. */
+    val rebindPending: Boolean
+        get() = prefs.getBoolean(KEY_REBIND_PENDING, false)
+
+    /**
+     * A registration carrying [sentAnonymousId] went through. False when there was nothing to
+     * confirm, or when another logout happened meanwhile and still has to be sent.
+     */
+    fun confirmRebind(sentAnonymousId: String?): Boolean =
         synchronized(anonymousLock) {
-            prefs.edit().putString(KEY_ANONYMOUS_ID, UUID.randomUUID().toString()).commit()
+            if (!rebindPending || sentAnonymousId != anonymousId) return@synchronized false
+            prefs.edit().remove(KEY_REBIND_PENDING).commit()
         }
 
     // --- client-asserted identity (rides every event; see Arsel.identify) ---
@@ -375,16 +383,19 @@ internal class ArselStore(private val prefs: SharedPreferences) {
      * handset to the previous user's events — the whole reason this identity is person-shaped and
      * not the installation id.
      */
-    fun clearIdentity() {
-        prefs.edit()
-            .remove(KEY_REG_HASH)
-            .remove(KEY_EXTERNAL_ID)
-            .remove(KEY_IDENTIFIED_EMAIL)
-            .remove(KEY_IDENTIFIED_PHONE)
-            .remove(KEY_SESSION_STARTED_AT)
-            .commit()
-        rotateAnonymousId()
-    }
+    fun clearIdentity(): Unit =
+        synchronized(anonymousLock) {
+            prefs.edit()
+                .remove(KEY_REG_HASH)
+                .remove(KEY_EXTERNAL_ID)
+                .remove(KEY_IDENTIFIED_EMAIL)
+                .remove(KEY_IDENTIFIED_PHONE)
+                .remove(KEY_SESSION_STARTED_AT)
+                .remove(KEY_IAM_CATALOGUE)
+                .putString(KEY_ANONYMOUS_ID, UUID.randomUUID().toString())
+                .putBoolean(KEY_REBIND_PENDING, true)
+                .commit()
+        }
 
     /** Full reset. Drops the installation identity and the queue; keeps the persisted config. */
     fun clearAll() {
@@ -393,6 +404,7 @@ internal class ArselStore(private val prefs: SharedPreferences) {
                 prefs.edit()
                     .remove(KEY_INSTALLATION_ID)
                     .remove(KEY_ANONYMOUS_ID)
+                    .remove(KEY_REBIND_PENDING)
                     .remove(KEY_EXTERNAL_ID)
                     .remove(KEY_IDENTIFIED_EMAIL)
                     .remove(KEY_IDENTIFIED_PHONE)
@@ -454,6 +466,7 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         const val KEY_IAM_STATE = "iam_state"
         const val KEY_IAM_SESSION = "iam_session"
         const val KEY_DEVICE_SECRET = "device_secret"
+        const val KEY_REBIND_PENDING = "rebind_pending"
         const val KEY_SUBSCRIPTION_ID = "subscription_id"
         const val KEY_SUBSCRIPTION_STATUS = "subscription_status"
         const val KEY_PUSH_TOKEN = "push_token"

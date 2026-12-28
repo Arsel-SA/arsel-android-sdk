@@ -84,8 +84,9 @@ At least one argument must be non-blank; a call with none is logged and ignored.
 stored bad identifier would turn every subsequent event into a permanent 400. Emits
 `arsel.identify` immediately.
 
-Changing `externalId` to a different value drops any stored email and phone — they belonged to the
-previous identity. Re-assert them if they carry over.
+Changing `externalId` to a different value is a change of person: it does what [`reset()`](#reset)
+does first, so the anonymous id rotates and the stored email and phone are dropped. Re-assert them if
+they carry over.
 
 Prefer `externalId` alone. See [Identity](identity.md).
 
@@ -99,7 +100,8 @@ fun reset()
 
 Logout. Clears the contact binding, **rotates the anonymous id**, and leaves the installation
 registered and receiving. The device re-registers under the new anonymous id, which is what moves
-its subscription off the previous person's contact.
+its subscription off the previous person's contact. In-app messages of the previous person are
+removed at once, and new ones arrive only after the server has confirmed that registration.
 
 **Not an unsubscribe** — see [`optOut()`](#optout).
 

@@ -29,14 +29,19 @@ internal class StateManager(private val store: ArselStore) {
         email: String?,
         phoneNumber: String?,
     ) {
-        val previous = store.externalId
-        if (externalId != null && previous != null && externalId != previous) {
+        if (isSomebodyElse(externalId)) {
             store.identifiedEmail = null
             store.identifiedPhone = null
         }
         externalId?.let { store.externalId = it }
         email?.let { store.identifiedEmail = it }
         phoneNumber?.let { store.identifiedPhone = it }
+    }
+
+    /** Whether [externalId] names a person other than the one stored. The first login does not. */
+    fun isSomebodyElse(externalId: String?): Boolean {
+        val stored = store.externalId
+        return externalId != null && stored != null && externalId != stored
     }
 
     fun hasAssertedIdentity(): Boolean = store.externalId != null || store.identifiedEmail != null || store.identifiedPhone != null
@@ -96,7 +101,7 @@ internal class StateManager(private val store: ArselStore) {
      * the hash — so a logged-out device reported through state would stay bound to the previous
      * person and keep receiving their pushes.
      */
-    fun needsRegistration(): Boolean = deviceSecret == null || store.lastRegisteredHash == null
+    fun needsRegistration(): Boolean = deviceSecret == null || store.lastRegisteredHash == null || store.rebindPending
 
     /**
      * Logout. Drops who the device belonged to but keeps the installation id and device secret:

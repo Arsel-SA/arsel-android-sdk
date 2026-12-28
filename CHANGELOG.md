@@ -16,6 +16,13 @@ version: additive changes ship as minor releases, and anything breaking waits fo
   a few messages, or one long one, showed none.
 - **An event could be lost while the queue was being sent.** An event tracked at the moment the
   background sync removed delivered requests could be overwritten.
+- **After a logout, the last person's in-app messages could still appear.** `reset()` now removes
+  them from the device, and new ones are fetched only once the server has confirmed the logout. A
+  logout without a connection therefore shows no in-app messages until the device is online again.
+  Events tracked meanwhile are kept and sent as usual.
+- **`identify()` with another `externalId` left the device on the previous person's contact.** It
+  now does what `reset()` does first, including a new anonymous id. The first login of an anonymous
+  user still keeps the anonymous id, so their history merges as before.
 
 ## [1.3.3] — 2026-11-22
 

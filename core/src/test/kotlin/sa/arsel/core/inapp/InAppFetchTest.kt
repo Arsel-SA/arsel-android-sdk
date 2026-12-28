@@ -4,6 +4,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import sa.arsel.core.log.ArselLog
@@ -12,8 +14,10 @@ import sa.arsel.core.store.ArselStore
 import sa.arsel.core.testing.FakeBackend
 import sa.arsel.core.testing.FakeBackend.Companion.bundleOf
 import sa.arsel.core.testing.FakeSharedPreferences
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
-/** The catalogue over real HTTP: what arrives. */
+/** The catalogue over real HTTP: what arrives, and whose it is. */
 class InAppFetchTest {
     private val store = ArselStore(FakeSharedPreferences())
     private lateinit var backend: FakeBackend
@@ -43,6 +47,60 @@ class InAppFetchTest {
         assertEquals("m1", shown())
     }
 
+    @Test
+    fun `logout leaves none of the last person's messages`() {
+        store.inAppCatalogue = bundleOf("for-a")
+        controller.start(refresh = false)
+
+        logout()
+
+        assertNull(store.inAppCatalogue)
+        assertNull(shown())
+    }
+
+    @Test
+    fun `an answer for the last person that lands after logout is thrown away`() {
+        val onTheWire = CountDownLatch(1)
+        val answer = CountDownLatch(1)
+        backend.bundle = {
+            onTheWire.countDown()
+            answer.await(TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            bundleOf("for-a")
+        }
+        controller.refresh()
+        assertTrue(onTheWire.await(TIMEOUT_SECONDS, TimeUnit.SECONDS))
+
+        logout()
+        store.confirmRebind(store.anonymousId)
+        backend.bundle = { bundleOf("for-b") }
+        controller.refresh(force = true) // turned away: the first one is still out
+        answer.countDown()
+
+        waitFor("the new person's catalogue") { store.inAppCatalogue != null }
+        assertEquals("for-b", shown())
+    }
+
+    @Test
+    fun `nothing is asked for until the server knows about the logout`() {
+        backend.bundle = { bundleOf("for-a") }
+        logout()
+
+        controller.refresh(force = true)
+        Thread.sleep(SETTLE_MS)
+        assertTrue(backend.calls.isEmpty())
+
+        backend.bundle = { bundleOf("for-b") }
+        store.confirmRebind(store.anonymousId)
+        controller.refresh(force = true)
+        waitFor("the new person's catalogue") { store.inAppCatalogue != null }
+        assertEquals("for-b", shown())
+    }
+
+    private fun logout() {
+        store.clearIdentity()
+        controller.clearAudience()
+    }
+
     private fun shown() = controller.pick(System.currentTimeMillis(), "APP_OPEN", null, emptyMap())?.messageId
 
     private fun waitFor(
@@ -58,6 +116,8 @@ class InAppFetchTest {
 
     private companion object {
         const val LONG = 20_000
+        const val TIMEOUT_SECONDS = 5L
+        const val SETTLE_MS = 200L
         const val POLLS = 250
         const val POLL_MS = 20L
     }
