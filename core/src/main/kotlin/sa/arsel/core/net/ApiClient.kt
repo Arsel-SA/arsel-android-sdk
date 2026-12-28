@@ -68,9 +68,9 @@ internal class ApiClient(
             val result = classify(code, authenticated)
             val body =
                 if (result == Result.SUCCESS) {
-                    readBounded(conn.inputStream)
+                    readWhole(conn.inputStream)
                 } else {
-                    readBounded(conn.errorStream)
+                    readStart(conn.errorStream)
                 }
             if (result != Result.SUCCESS) {
                 log.w("POST $path -> $code ($result)${body?.take(ERROR_SNIPPET_CHARS)?.let { "; $it" }.orEmpty()}")
@@ -115,8 +115,8 @@ internal class ApiClient(
             val body =
                 when {
                     code == HTTP_NOT_MODIFIED -> null
-                    result == Result.SUCCESS -> readBounded(conn.inputStream)
-                    else -> readBounded(conn.errorStream)
+                    result == Result.SUCCESS -> readWhole(conn.inputStream)
+                    else -> readStart(conn.errorStream)
                 }
             if (result != Result.SUCCESS) {
                 log.w("GET $path -> $code ($result)${body?.take(ERROR_SNIPPET_CHARS)?.let { "; $it" }.orEmpty()}")
@@ -130,10 +130,14 @@ internal class ApiClient(
         }
     }
 
-    private fun readBounded(stream: InputStream?): String? =
-        runCatching {
-            stream?.bufferedReader()?.use(BufferedReader::readText)?.take(MAX_BODY_CHARS)
-        }.getOrNull()
+    /** Whole or not at all: a cut JSON document parses as nothing. */
+    private fun readWhole(stream: InputStream?): String? = readText(stream)?.takeIf { it.length <= MAX_BODY_CHARS }
+
+    /** An error page is only logged. */
+    private fun readStart(stream: InputStream?): String? = readText(stream)?.take(MAX_ERROR_CHARS)
+
+    private fun readText(stream: InputStream?): String? =
+        runCatching { stream?.bufferedReader()?.use(BufferedReader::readText) }.getOrNull()
 
     companion object {
         /**
@@ -196,7 +200,8 @@ internal class ApiClient(
         private const val HEADER_RETRY_AFTER = "Retry-After"
         private const val HTTP_DATE_FORMAT = "EEE, dd MMM yyyy HH:mm:ss zzz"
         private const val MILLIS_PER_SECOND = 1000L
-        private const val MAX_BODY_CHARS = 4096
+        private const val MAX_BODY_CHARS = 2_000_000
+        private const val MAX_ERROR_CHARS = 4096
         private const val ERROR_SNIPPET_CHARS = 200
 
         /** Public: the catalogue fetch branches on it before reading a body. */

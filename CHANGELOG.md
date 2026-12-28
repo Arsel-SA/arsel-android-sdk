@@ -10,6 +10,11 @@ version: additive changes ship as minor releases, and anything breaking waits fo
 
 ## [Unreleased]
 
+### Fixed
+
+- **Large in-app answers were cut off.** Only the first 4096 characters were read, so a device with
+  a few messages, or one long one, showed none.
+
 ## [1.3.3] — 2026-11-22
 
 ### Fixed
