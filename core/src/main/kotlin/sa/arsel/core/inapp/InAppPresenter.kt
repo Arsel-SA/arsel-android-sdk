@@ -11,6 +11,7 @@ import android.os.Looper
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.ArrayAdapter
@@ -79,6 +80,14 @@ internal class InAppPresenter(
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private val main = Handler(Looper.getMainLooper())
+
+    /** Main thread only. Takes the message on screen down, without reporting that somebody dismissed it. */
+    private var closeShown: (() -> Unit)? = null
+
+    /** The person changed. */
+    fun closeForNextPerson() {
+        main.post { closeShown?.invoke() }
+    }
 
     fun present(message: InAppMessage) {
         val audience = controller.audience
@@ -151,6 +160,7 @@ internal class InAppPresenter(
         val close = { reportDismiss: Boolean ->
             if (!closed) {
                 closed = true
+                closeShown = null
                 runCatching { root.removeView(overlay) }
                 controller.releaseActive()
                 if (reportDismiss) {
@@ -195,6 +205,17 @@ internal class InAppPresenter(
         }
 
         root.addView(overlay, FrameLayout.LayoutParams(MATCH, MATCH))
+        closeShown = { close(false) }
+        // Its Activity may be destroyed with the message still open, and must not be kept alive from here.
+        overlay.addOnAttachStateChangeListener(
+            object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) = Unit
+
+                override fun onViewDetachedFromWindow(v: View) {
+                    closeShown = null
+                }
+            },
+        )
         // Reported once the view is actually attached, never at build time.
         overlay.post { controller.recordImpression(message, message.triggerEventName) }
     }

@@ -165,6 +165,7 @@ internal object Registry {
                 // would silently be offered as the clock instead.
                 track = { name, properties -> events.track(name, properties) },
             )
+        inApp.closeShown = presenter::closeForNextPerson
         inApp.presenter = presenter::present
     }
 }

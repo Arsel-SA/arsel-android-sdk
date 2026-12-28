@@ -52,6 +52,18 @@ class ArselIdentityTest {
     }
 
     @Test
+    fun `a message on screen is closed when the person changes`() {
+        var closed = 0
+        Registry.inApp.closeShown = { closed += 1 }
+        Arsel.identify(externalId = "A")
+        assertEquals("the first login is the same person", 0, closed)
+        Arsel.identify(externalId = "B")
+        assertEquals(1, closed)
+        Arsel.reset()
+        assertEquals(2, closed)
+    }
+
+    @Test
     fun `an event belongs to whoever the calls before it named`() {
         Arsel.identify(externalId = "A")
         Arsel.track("of a")

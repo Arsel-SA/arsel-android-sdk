@@ -57,8 +57,8 @@ internal class PushSyncWorker(
         var retry = false
         var retryAfterMs: Long? = null
         // The server answered a registration with 404, now or in a drain before this one: the
-        // organization has push switched off. Events name their person themselves and an opt-out is
-        // about the device, so both go on. The rest waits, or it would count for whoever the server
+        // organization has push switched off. Events name their person themselves and an opt-out has a
+        // rule of its own, so both go on. The rest waits, or it would count for whoever the server
         // still has this device as.
         var registrationRefused = false
 
@@ -76,6 +76,10 @@ internal class PushSyncWorker(
                 }
                 if (deviceWaits(store) && (req.id in store.refusedRequestIds || isRepeatedRepair(store, req))) {
                     if (req.authMode == AuthMode.NONE) registrationRefused = true
+                    waiting = true
+                    continue
+                }
+                if (isOptOut && isAheadOfItsPerson(store, req)) {
                     waiting = true
                     continue
                 }
@@ -209,6 +213,15 @@ internal class PushSyncWorker(
         log.d("drain failed (attempt $attempt); next attempt in ${waitMs}ms")
         return Result.retry()
     }
+
+    /**
+     * An opt-out made after a logout the server has not confirmed: sent now, it would unsubscribe the
+     * person who left. One made before the logout is theirs, and goes.
+     */
+    private fun isAheadOfItsPerson(
+        store: ArselStore,
+        optOut: QueuedRequest,
+    ): Boolean = store.rebindPending && optOut.person == store.anonymousId
 
     private fun deviceWaits(store: ArselStore): Boolean = DrainPolicy.isGated(store.deviceNotBeforeMs, System.currentTimeMillis())
 

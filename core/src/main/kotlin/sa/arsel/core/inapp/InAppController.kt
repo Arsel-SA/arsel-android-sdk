@@ -48,6 +48,12 @@ internal class InAppController(
     /** Set once a display surface exists; absent in a host with no Activity lifecycle. */
     var presenter: ((InAppMessage) -> Unit)? = null
 
+    /**
+     * Takes a message off the screen: it was for the last person, and the next one's answers would count
+     * for them.
+     */
+    var closeShown: (() -> Unit)? = null
+
     /** [refresh] false loads the persisted catalogue only: a background start has no one to show it to. */
     fun start(refresh: Boolean = true) {
         synchronized(lock) {
@@ -65,6 +71,7 @@ internal class InAppController(
             catalogue = null
             store.inAppCatalogue = null
         }
+        closeShown?.invoke()
     }
 
     fun setSuppressed(value: Boolean) {
