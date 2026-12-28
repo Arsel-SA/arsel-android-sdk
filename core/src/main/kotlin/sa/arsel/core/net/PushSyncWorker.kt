@@ -83,6 +83,8 @@ internal class PushSyncWorker(
                     waiting = true
                     continue
                 }
+                if (isOptOut) settled += lateOptOuts(store)
+                if (req.id in settled) continue
                 if (registrationRefused && req.authMode != AuthMode.CLIENT_KEY && !isOptOut) continue
 
                 val headers =
@@ -222,6 +224,18 @@ internal class PushSyncWorker(
         store: ArselStore,
         optOut: QueuedRequest,
     ): Boolean = store.rebindPending && optOut.person == store.anonymousId
+
+    /**
+     * The device moved on before the last person's opt-out could go, and this person has one too: sent
+     * now, both would count for this one.
+     */
+    private fun lateOptOuts(store: ArselStore): List<String> {
+        val (own, others) =
+            store.getRequests()
+                .filter { it.dedupeKey == ArselStore.DEDUPE_UNSUBSCRIBE }
+                .partition { it.person == store.anonymousId }
+        return if (store.rebindPending || own.isEmpty()) emptyList() else others.map { it.id }
+    }
 
     private fun deviceWaits(store: ArselStore): Boolean = DrainPolicy.isGated(store.deviceNotBeforeMs, System.currentTimeMillis())
 

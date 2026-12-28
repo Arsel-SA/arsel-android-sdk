@@ -364,9 +364,10 @@ internal class ArselStore(private val prefs: SharedPreferences) {
                     return
                 }
             }
+            // The opt-out of somebody who logged out since is not replaced by the next one's.
             val deduped =
                 req.dedupeKey
-                    ?.let { key -> existing.filterNot { it.dedupeKey == key } }
+                    ?.let { key -> existing.filterNot { it.dedupeKey == key && it.person == req.person } }
                     ?: existing
             // Never an opt-out: it can wait here for long, and lost it would leave the device subscribed.
             val oldest = deduped.filter { it.dedupeKey != DEDUPE_UNSUBSCRIBE }.take(maxOf(deduped.size - MAX_QUEUE + 1, 0))

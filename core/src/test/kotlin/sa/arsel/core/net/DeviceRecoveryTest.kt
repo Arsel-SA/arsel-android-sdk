@@ -171,6 +171,36 @@ class DeviceRecoveryTest {
         assertEquals(listOf("subscriptions", "unsubscribe"), sent())
     }
 
+    @Test
+    fun `the opt-outs of two people each go out around the logout`() {
+        backend.secrets[store.installationId] = "good"
+        store.deviceSecret = "good"
+        store.addRequest(optOut())
+        store.clearIdentity()
+        store.addRequest(registration())
+        store.addRequest(optOut())
+        store.addRequest(optOut())
+
+        drains(1)
+
+        assertEquals(listOf("unsubscribe", "subscriptions", "unsubscribe"), sent())
+        assertTrue(store.getRequests().isEmpty())
+    }
+
+    /** Without a secret the first one can only go once the device has moved, where the second one counts. */
+    @Test
+    fun `the opt-outs of two people do not both count for the second`() {
+        store.addRequest(optOut())
+        store.clearIdentity()
+        store.addRequest(registration())
+        store.addRequest(optOut())
+
+        drains(1)
+
+        assertEquals(listOf("subscriptions", "unsubscribe"), sent())
+        assertTrue(store.getRequests().isEmpty())
+    }
+
     private fun sent() = backend.calls.map { it.path.substringAfterLast('/') }
 
     @Test
