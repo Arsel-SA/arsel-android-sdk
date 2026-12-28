@@ -24,6 +24,9 @@ internal class FakeBackend : AutoCloseable {
 
     @Volatile var registrationIsDown = false
 
+    /** What it answers while the organization has push switched off. */
+    @Volatile var registrationIsRefused = false
+
     private val server = ServerSocket(0, BACKLOG, InetAddress.getByName("127.0.0.1"))
     val url = "http://127.0.0.1:${server.localPort}"
 
@@ -67,7 +70,10 @@ internal class FakeBackend : AutoCloseable {
         val id = call.body.optString("installationId")
         return when {
             call.path.contains("/in-app/bundle") -> 200 to bundle()
+            call.path == "/v1/events/send" -> 202 to "{}"
             call.path.endsWith("/push/subscriptions") && registrationIsDown -> 500 to "{}"
+            call.path.endsWith("/push/subscriptions") && registrationIsRefused ->
+                404 to """{"statusCode":404,"message":"Not Found"}"""
             call.path.endsWith("/push/subscriptions") -> {
                 val minted = if (secrets.containsKey(id)) "" else ""","deviceSecret":"secret-of-$id""""
                 secrets.putIfAbsent(id, "secret-of-$id")

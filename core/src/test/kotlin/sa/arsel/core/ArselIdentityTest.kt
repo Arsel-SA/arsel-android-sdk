@@ -1,0 +1,99 @@
+package sa.arsel.core
+
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import sa.arsel.core.log.LogLevel
+import sa.arsel.core.model.AuthMode
+import sa.arsel.core.model.QueuedRequest
+import sa.arsel.core.testing.FakeBackend
+import sa.arsel.core.testing.FakeSharedPreferences
+import sa.arsel.core.testing.PrefsContext
+import sa.arsel.core.testing.drain
+import java.util.UUID
+
+/** Logout and a change of person through the public functions. */
+class ArselIdentityTest {
+    private val prefs = FakeSharedPreferences()
+    private lateinit var backend: FakeBackend
+
+    @Before
+    fun setUp() {
+        backend = FakeBackend()
+        Registry.init(PrefsContext(prefs), ArselConfig.Builder("pub_x", backend.url).logLevel(LogLevel.NONE).build())
+    }
+
+    /** The registry outlives a test class, and other classes rely on it not being there. */
+    @After
+    fun tearDown() {
+        Registry::class.java.getDeclaredField("initialized").apply { isAccessible = true }.setBoolean(Registry, false)
+        backend.close()
+    }
+
+    @Test
+    fun `identify as somebody else is a logout first`() {
+        Arsel.identify(externalId = "A", email = "a@example.com")
+        val anonymousOfA = Registry.store.anonymousId
+        Registry.store.inAppCatalogue = FakeBackend.bundleOf("for-a")
+
+        Arsel.identify(externalId = "B")
+
+        assertNotEquals(anonymousOfA, Registry.store.anonymousId)
+        assertTrue(Registry.store.rebindPending)
+        assertNull(Registry.store.identifiedEmail)
+        assertNull(Registry.store.inAppCatalogue)
+        assertEquals("B", Registry.store.externalId)
+    }
+
+    @Test
+    fun `an event belongs to whoever the calls before it named`() {
+        Arsel.identify(externalId = "A")
+        Arsel.track("of a")
+        Arsel.identify(externalId = "B")
+        Arsel.track("of b")
+        Arsel.reset()
+        Arsel.track("of nobody")
+
+        val events = Registry.store.getRequests().map { JSONObject(it.body) }.associateBy { it.getString("event") }
+        assertEquals("A", events.getValue("of a").getString("external_id"))
+        assertEquals("B", events.getValue("of b").getString("external_id"))
+        assertFalse(events.getValue("of nobody").has("external_id"))
+        assertEquals(3, listOf("of a", "of b", "of nobody").map { events.getValue(it).getString("anonymous_id") }.toSet().size)
+    }
+
+    @Test
+    fun `a confirmed logout fetches the new person's in-app messages by itself`() {
+        val store = Registry.store
+        backend.secrets[store.installationId] = "good"
+        store.deviceSecret = "good"
+        backend.bundle = { FakeBackend.bundleOf("for-b") }
+        Arsel.reset()
+        assertTrue(backend.calls.isEmpty())
+        store.addRequest(
+            QueuedRequest(
+                id = UUID.randomUUID().toString(),
+                path = "/api/v1/orgs/pub_x/push/subscriptions",
+                body = """{"installationId":"${store.installationId}","anonymousId":"${store.anonymousId}","deviceToken":"t"}""",
+                dedupeKey = "register",
+                authMode = AuthMode.NONE,
+                createdAtMs = System.currentTimeMillis(),
+            ),
+        )
+
+        drain(prefs)
+
+        repeat(POLLS) { if (store.inAppCatalogue == null) Thread.sleep(POLL_MS) }
+        assertEquals(FakeBackend.bundleOf("for-b"), store.inAppCatalogue)
+    }
+
+    private companion object {
+        const val POLLS = 250
+        const val POLL_MS = 20L
+    }
+}
