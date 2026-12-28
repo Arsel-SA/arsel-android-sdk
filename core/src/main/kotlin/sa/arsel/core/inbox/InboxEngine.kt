@@ -241,12 +241,8 @@ internal class InboxEngine(
         if (res === NOT_READY) return false
         if (res.code == ApiClient.HTTP_NOT_MODIFIED) return change(owner) { it.fetched(clock()) }
         val page = json(res)
-        if (res.result != ApiClient.Result.SUCCESS || page?.optJSONArray("messages") == null || isSomebodyElses(page)) {
-            return backOff(
-                owner,
-                res,
-            )
-        }
+        val isList = res.result == ApiClient.Result.SUCCESS && page?.optJSONArray("messages") != null
+        if (!isList || isSomebodyElses(page)) return backOff(owner, res)
         return change(owner) { it.withPage(page, known, clock()) }
     }
 
@@ -285,7 +281,7 @@ internal class InboxEngine(
         val res = call(ApiClient(baseUrl, store.networkTimeoutMs, log), route(), headers(secret, owner))
         if (res.result == ApiClient.Result.SUCCESS) store.deviceAccepted()
         if (!ApiClient.isUnknownDevice(res)) return res
-        log.w("the inbox does not know this device — registering again")
+        log.w("the inbox does not know this device, registering again")
         store.deviceRefused()
         store.secretRefused = true
         store.lastRegisteredHash = null

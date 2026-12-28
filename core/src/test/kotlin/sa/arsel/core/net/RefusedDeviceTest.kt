@@ -393,7 +393,12 @@ class RefusedDeviceTest {
         } while (next != null && next != registration && --left > 0)
     }
 
-    private fun settle() = runBlocking { Registry.scope.coroutineContext[Job]!!.children.toList().joinAll() }
+    /** Until nothing runs: what ends here may have started something else. */
+    private fun settle() =
+        runBlocking {
+            val job = Registry.scope.coroutineContext[Job]!!
+            while (job.children.any()) job.children.toList().joinAll()
+        }
 
     /** Moves the clock on, which here is moving everything the SDK wrote down back. */
     private fun pass(ms: Long) {
