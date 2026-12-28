@@ -17,8 +17,12 @@ stays compatible with every released SDK version, so nobody has to update.
 
 - **`identify()` with a different `externalId` now does a `reset()` first,** which gives a new anonymous ID
   and drops the stored email and phone number.
+  It also ends the open session, so the next return to the app starts a new one and can trigger "app
+  open" messages.
   *What to do:* pass the email and phone number again if they still apply, and do not keep the anonymous
   ID across logins.
+- **An in-app message on screen closes when the person changes.** No dismissal is reported for it.
+  *What to do:* nothing, unless you call `reset()` or `identify()` while a message you need is open.
 - **After a logout, in-app messages wait until the server confirms it.** Without a connection, or while push
   is switched off for the organization, none show.
   *What to do:* nothing, unless your app expects a message right after `reset()`. Do not rely on that.
@@ -53,8 +57,9 @@ stays compatible with every released SDK version, so nobody has to update.
   does not have no longer costs the device its secret either.
 - **Events waited while the organization had push switched off.** The server then refuses the device's
   registration, and everything behind it in the queue stayed there until it was dropped after seven
-  days. Events and an opt-out now go out regardless, at their usual pace. The registration is tried
-  again when the app is used, after a wait of its own of up to 7.5 minutes.
+  days. Events and an opt-out now go out regardless, at their usual pace. Only an opt-out made after a
+  logout waits until the server has taken the logout, or it would unsubscribe the person who left. The
+  registration is tried again when the app is used, after a wait of its own of up to 7.5 minutes.
 - **An opt-out made offline was dropped after seven days.** It now stays queued until it is delivered.
   While it cannot be sent, for example on a phone without a push token, it delays nothing else and
   does not wake the app.
