@@ -3,6 +3,7 @@ package sa.arsel.core.store
 import android.content.Context
 import android.content.SharedPreferences
 import sa.arsel.core.log.LogLevel
+import sa.arsel.core.model.AuthMode
 import sa.arsel.core.model.QueuedRequest
 import java.util.UUID
 
@@ -142,6 +143,21 @@ internal class ArselStore(private val prefs: SharedPreferences) {
     var consecutiveDrainFailures: Int
         get() = prefs.getInt(KEY_DRAIN_FAILURES, 0)
         set(v) = prefs.edit().putInt(KEY_DRAIN_FAILURES, v).apply()
+
+    /** The device's own wait, apart from the queue's: see [sa.arsel.core.net.PushSyncWorker]. */
+    var deviceNotBeforeMs: Long
+        get() = prefs.getLong(KEY_DEVICE_NOT_BEFORE, 0L)
+        set(v) = prefs.edit().putLong(KEY_DEVICE_NOT_BEFORE, v).apply()
+
+    /** Refusals since the server last took a request from this device. */
+    var deviceRefusals: Int
+        get() = prefs.getInt(KEY_DEVICE_REFUSALS, 0)
+        set(v) = prefs.edit().putInt(KEY_DEVICE_REFUSALS, v).apply()
+
+    /** The queued requests that wait until [deviceNotBeforeMs]. */
+    var refusedRequestIds: Set<String>
+        get() = prefs.getStringSet(KEY_REFUSED_REQUESTS, null).orEmpty().toSet()
+        set(v) = prefs.edit().putStringSet(KEY_REFUSED_REQUESTS, v).apply()
 
     // --- session bookkeeping (see SessionTracker) ---
 
@@ -338,11 +354,19 @@ internal class ArselStore(private val prefs: SharedPreferences) {
     fun addRequest(req: QueuedRequest) {
         synchronized(queueLock) {
             val existing = QueuedRequest.listFromJson(prefs.getString(KEY_QUEUE, null))
+            // The same registration again keeps the wait of the one the server refused.
+            if (req.authMode == AuthMode.NONE && req.dedupeKey != null &&
+                existing.any { it.dedupeKey == req.dedupeKey && it.body == req.body && it.commitHash == req.commitHash }
+            ) {
+                return
+            }
             val deduped =
                 req.dedupeKey
                     ?.let { key -> existing.filterNot { it.dedupeKey == key } }
                     ?: existing
-            val trimmed = if (deduped.size >= MAX_QUEUE) deduped.takeLast(MAX_QUEUE - 1) else deduped
+            // Never an opt-out: it can wait here for long, and lost it would leave the device subscribed.
+            val oldest = deduped.filter { it.dedupeKey != DEDUPE_UNSUBSCRIBE }.take(maxOf(deduped.size - MAX_QUEUE + 1, 0))
+            val trimmed = deduped - oldest.toSet()
             prefs.edit().putString(KEY_QUEUE, QueuedRequest.listToJson(trimmed + req)).commit()
         }
     }
@@ -440,6 +464,9 @@ internal class ArselStore(private val prefs: SharedPreferences) {
                     .remove(KEY_SESSION_STARTED_AT)
                     .remove(KEY_RETRY_NOT_BEFORE)
                     .remove(KEY_DRAIN_FAILURES)
+                    .remove(KEY_DEVICE_NOT_BEFORE)
+                    .remove(KEY_DEVICE_REFUSALS)
+                    .remove(KEY_REFUSED_REQUESTS)
                     .remove(KEY_IAM_CATALOGUE)
                     .remove(KEY_IAM_STATE)
                     .remove(KEY_IAM_SESSION)
@@ -496,6 +523,9 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         const val KEY_SESSION_STARTED_AT = "session_started_at"
         const val KEY_RETRY_NOT_BEFORE = "retry_not_before"
         const val KEY_DRAIN_FAILURES = "drain_failures"
+        const val KEY_DEVICE_NOT_BEFORE = "device_not_before"
+        const val KEY_DEVICE_REFUSALS = "device_refusals"
+        const val KEY_REFUSED_REQUESTS = "refused_requests"
         const val KEY_IAM_CATALOGUE = "iam_catalogue"
         const val KEY_IAM_STATE = "iam_state"
         const val KEY_IAM_SESSION = "iam_session"

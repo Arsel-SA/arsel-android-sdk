@@ -27,6 +27,12 @@ internal class FakeBackend : AutoCloseable {
     /** What it answers while the organization has push switched off. */
     @Volatile var registrationIsRefused = false
 
+    /** Refuses every device and forgets it, so the next registration brings a secret it refuses too. */
+    @Volatile var devicesAreRefused = false
+
+    /** Runs while a request is on the wire. */
+    @Volatile var onCall: (Call) -> Unit = {}
+
     private val server = ServerSocket(0, BACKLOG, InetAddress.getByName("127.0.0.1"))
     val url = "http://127.0.0.1:${server.localPort}"
 
@@ -38,6 +44,9 @@ internal class FakeBackend : AutoCloseable {
             }
         }
     }
+
+    /** Requests to the route that ends in [name], answered or refused. */
+    fun attempts(name: String) = calls.count { it.path.endsWith("/$name") }
 
     fun registrations() = calls.filter { it.path.endsWith("/push/subscriptions") }
 
@@ -59,6 +68,7 @@ internal class FakeBackend : AutoCloseable {
         while (sent.length < length) sent.append(input.read().toChar())
         val call = Call(path, JSONObject(sent.toString().ifEmpty { "{}" }), secret)
         calls += call
+        onCall(call)
         val (code, body) = answer(call)
         val bytes = body.toByteArray()
         socket.getOutputStream().write(
@@ -80,9 +90,10 @@ internal class FakeBackend : AutoCloseable {
                 200 to """{"subscriptionId":"s","status":"ACTIVE"$minted}"""
             }
             call.path.contains("/push/") || call.path.contains("/in-app/") ->
-                if (call.secret != null && call.secret == secrets[id]) {
+                if (!devicesAreRefused && call.secret != null && call.secret == secrets[id]) {
                     200 to "{}"
                 } else {
+                    if (devicesAreRefused) secrets.remove(id)
                     404 to """{"statusCode":404,"message":"Not Found"}"""
                 }
             else -> 404 to """{"statusCode":404,"message":"Cannot POST ${call.path}"}"""

@@ -21,6 +21,12 @@ import java.util.UUID
  * backoff is reset by every `APPEND_OR_REPLACE` enqueue (see [RequestQueue]), so an app that kept
  * calling `track()` while rate-limited retried every ~10s forever. WorkManager still supplies the
  * wakeups; the persisted gate decides whether one does any network.
+ *
+ * What waits for the device (a refused registration, or a request with no secret to send it with) has
+ * a wait of its own and is no failed drain: it never delays an event and never asks WorkManager for a
+ * wakeup. It is looked at whenever something else causes a drain, such as the app being opened. The
+ * server can refuse a registration for as long as the organization has push switched off, and a phone
+ * without a push token never registers at all.
  */
 internal class PushSyncWorker(
     appContext: Context,
@@ -42,7 +48,7 @@ internal class PushSyncWorker(
         }
 
         val http = ApiClient(baseUrl, store.networkTimeoutMs, log)
-        val requests = store.getRequests()
+        var requests = store.getRequests()
         if (requests.isEmpty()) return Result.success()
 
         // Ids to delete, never "what remains": anything enqueued while we were on the network must
@@ -50,94 +56,132 @@ internal class PushSyncWorker(
         val settled = mutableSetOf<String>()
         var retry = false
         var retryAfterMs: Long? = null
-        // The server answered a registration with 404: the organization has push switched off. Events
-        // name their person themselves and an opt-out is about the device, so both go on. The rest
-        // waits, or it would count for whoever the server still has this device as.
+        // The server answered a registration with 404, now or in a drain before this one: the
+        // organization has push switched off. Events name their person themselves and an opt-out is
+        // about the device, so both go on. The rest waits, or it would count for whoever the server
+        // still has this device as.
         var registrationRefused = false
 
-        for (req in requests) {
-            val isOptOut = req.dedupeKey == ArselStore.DEDUPE_UNSUBSCRIBE
-            if (registrationRefused && req.authMode != AuthMode.CLIENT_KEY && !isOptOut) continue
-            // An opt-out never runs out of time: dropped, the device would go on receiving pushes.
-            if (!isOptOut && DrainPolicy.isExpired(req.createdAtMs, startedAt)) {
-                log.w("dropping request older than ${DrainPolicy.MAX_AGE_MS}ms: ${req.path}")
-                settled.add(req.id)
-                continue
-            }
-
-            val headers =
-                when (req.authMode) {
-                    AuthMode.NONE -> emptyMap()
-
-                    AuthMode.DEVICE -> {
-                        val secret = store.deviceSecret
-                        if (secret == null) {
-                            // Nothing to authenticate with yet; only a registration mints one. Keep it
-                            // queued and make sure a registration is on its way, or this waits forever.
-                            requestReregistration(log)
-                            retry = true
-                            continue
-                        }
-                        mapOf(ApiClient.HEADER_DEVICE_AUTH to secret)
-                    }
-
-                    // The publishable client key, known from config alone. Deliberately does NOT wait
-                    // on registration: events must flow on a handset that never granted notification
-                    // permission and so has no device secret at all.
-                    AuthMode.CLIENT_KEY -> {
-                        val clientKey = store.clientKey
-                        if (clientKey.isNullOrBlank()) {
-                            log.w("no client key configured — dropping event ${req.path}")
-                            settled.add(req.id)
-                            continue
-                        }
-                        mapOf(
-                            ApiClient.HEADER_AUTHORIZATION to "${ApiClient.BEARER_PREFIX}$clientKey",
-                            // The queue id doubles as the idempotency key: minted once at enqueue,
-                            // persisted, so identical across every retry — closing the duplicate
-                            // window between a server 2xx and the dequeue that never happened.
-                            ApiClient.HEADER_IDEMPOTENCY_KEY to req.id,
-                        )
-                    }
-                }
-
-            val response = http.post(req.path, currentBody(store, req), headers, req.requiresDeviceAuth)
-            recordOutcome(store, req.path, response)
-            when (response.result) {
-                ApiClient.Result.SUCCESS -> {
-                    applyConfirmed(store, req, response.body, log)
+        do {
+            // Something waited for a secret, and a registration further down the queue brought one.
+            var waiting = false
+            var landed = false
+            for (req in requests) {
+                val isOptOut = req.dedupeKey == ArselStore.DEDUPE_UNSUBSCRIBE
+                // An opt-out never runs out of time: dropped, the device would go on receiving pushes.
+                if (!isOptOut && DrainPolicy.isExpired(req.createdAtMs, startedAt)) {
+                    log.w("dropping request older than ${DrainPolicy.MAX_AGE_MS}ms: ${req.path}")
                     settled.add(req.id)
-                    if (req.authMode == AuthMode.NONE && needsNewInstallation(store)) {
-                        renewInstallation(store, http, req, log)
-                    }
+                    continue
                 }
-                ApiClient.Result.PERMANENT -> settled.add(req.id)
-                ApiClient.Result.REAUTH -> {
-                    if (ApiClient.isUnknownDevice(response)) {
-                        // The secret stays until another one is in hand: the server never repeats it.
-                        log.w("device refused — registering again")
-                        store.secretRefused = true
-                        store.lastRegisteredHash = null
-                        requestReregistration(log)
-                    }
-                    retry = true
+                if (deviceWaits(store) && (req.id in store.refusedRequestIds || isRepeatedRepair(store, req))) {
+                    if (req.authMode == AuthMode.NONE) registrationRefused = true
+                    waiting = true
+                    continue
                 }
-                ApiClient.Result.RETRYABLE -> {
-                    retry = true
-                    if (req.authMode == AuthMode.NONE && response.code == HTTP_NOT_FOUND) {
-                        registrationRefused = true
-                        continue
+                if (registrationRefused && req.authMode != AuthMode.CLIENT_KEY && !isOptOut) continue
+
+                val headers =
+                    when (req.authMode) {
+                        AuthMode.NONE -> emptyMap()
+
+                        AuthMode.DEVICE -> {
+                            // An opt-out the server has not answered yet is tried with a refused secret too.
+                            val untriedOptOut = isOptOut && req.id !in store.refusedRequestIds
+                            val secret = store.deviceSecret.takeIf { !store.secretRefused || untriedOptOut }
+                            if (secret == null) {
+                                // Only a registration brings one. Not asked for while one is queued or the
+                                // last one brought nothing, or every drain would schedule the next.
+                                waiting = true
+                                if (!deviceWaits(store) && store.getRequests().none { it.authMode == AuthMode.NONE }) {
+                                    requestReregistration(log)
+                                }
+                                continue
+                            }
+                            mapOf(ApiClient.HEADER_DEVICE_AUTH to secret)
+                        }
+
+                        // The publishable client key, known from config alone. Deliberately does NOT wait
+                        // on registration: events must flow on a handset that never granted notification
+                        // permission and so has no device secret at all.
+                        AuthMode.CLIENT_KEY -> {
+                            val clientKey = store.clientKey
+                            if (clientKey.isNullOrBlank()) {
+                                log.w("no client key configured — dropping event ${req.path}")
+                                settled.add(req.id)
+                                continue
+                            }
+                            mapOf(
+                                ApiClient.HEADER_AUTHORIZATION to "${ApiClient.BEARER_PREFIX}$clientKey",
+                                // The queue id doubles as the idempotency key: minted once at enqueue,
+                                // persisted, so identical across every retry — closing the duplicate
+                                // window between a server 2xx and the dequeue that never happened.
+                                ApiClient.HEADER_IDEMPOTENCY_KEY to req.id,
+                            )
+                        }
                     }
-                    // Parsed all along; until now nothing read it, so a 429's Retry-After was
-                    // discarded and WorkManager's fixed curve was all that happened.
-                    retryAfterMs = response.retryAfterMs
-                    // Stop the drain outright: WorkManager's backoff carries the wait, and
-                    // continuing would let a later request overtake this one — the queue's
-                    // oldest-first ordering guarantee, shared with the web SDK.
-                    break
+
+                val response = http.post(req.path, currentBody(store, req), headers, req.requiresDeviceAuth)
+                recordOutcome(store, req.path, response)
+                when (response.result) {
+                    ApiClient.Result.SUCCESS -> {
+                        applyConfirmed(store, req, response.body, log)
+                        settled.add(req.id)
+                        // Out of the store now, or another one asked for below would be taken for this one.
+                        if (req.authMode == AuthMode.NONE) store.removeRequests(setOf(req.id))
+                        if (req.authMode == AuthMode.NONE && needsNewInstallation(store)) {
+                            renewInstallation(store, http, req, log)
+                        }
+                        when {
+                            req.authMode == AuthMode.DEVICE -> store.deviceRefusals = 0
+                            req.authMode != AuthMode.NONE -> Unit
+                            store.deviceSecret == null || store.secretRefused -> deviceRefused(store)
+                            else -> {
+                                landed = true
+                                store.deviceNotBeforeMs = 0
+                                store.refusedRequestIds = emptySet()
+                            }
+                        }
+                    }
+                    ApiClient.Result.PERMANENT -> {
+                        settled.add(req.id)
+                        if (req.authMode == AuthMode.NONE) {
+                            store.removeRequests(setOf(req.id))
+                            deviceRefused(store)
+                        }
+                    }
+                    ApiClient.Result.REAUTH -> {
+                        val first = store.deviceRefusals == 0
+                        deviceRefused(store, req.id)
+                        if (ApiClient.isUnknownDevice(response)) {
+                            // The secret stays until another one is in hand: the server never repeats it.
+                            log.w("device refused — registering again")
+                            store.secretRefused = true
+                            store.lastRegisteredHash = null
+                            // At once the first time. A server that refuses every secret it gives is asked
+                            // at the pace of the device's own wait.
+                            if (first) requestReregistration(log)
+                        }
+                    }
+                    ApiClient.Result.RETRYABLE -> {
+                        if (req.authMode == AuthMode.NONE && response.code == HTTP_NOT_FOUND) {
+                            deviceRefused(store, req.id)
+                            registrationRefused = true
+                            continue
+                        }
+                        retry = true
+                        // Parsed all along; until now nothing read it, so a 429's Retry-After was
+                        // discarded and WorkManager's fixed curve was all that happened.
+                        retryAfterMs = response.retryAfterMs
+                        // Stop the drain outright: WorkManager's backoff carries the wait, and
+                        // continuing would let a later request overtake this one — the queue's
+                        // oldest-first ordering guarantee, shared with the web SDK.
+                        break
+                    }
                 }
             }
-        }
+            requests = store.getRequests().filterNot { it.id in settled }
+        } while (landed && waiting && !retry)
 
         store.removeRequests(settled)
 
@@ -164,6 +208,27 @@ internal class PushSyncWorker(
         store.consecutiveDrainFailures = attempt
         log.d("drain failed (attempt $attempt); next attempt in ${waitMs}ms")
         return Result.retry()
+    }
+
+    private fun deviceWaits(store: ArselStore): Boolean = DrainPolicy.isGated(store.deviceNotBeforeMs, System.currentTimeMillis())
+
+    /**
+     * The server refused the secrets of the last registrations too, so another one can wait. A logout
+     * cannot: it still has to move the device.
+     */
+    private fun isRepeatedRepair(
+        store: ArselStore,
+        req: QueuedRequest,
+    ): Boolean = req.authMode == AuthMode.NONE && store.secretRefused && store.deviceRefusals > 1 && !store.rebindPending
+
+    /** Only what the server refused waits: a newer request has not been tried yet. */
+    private fun deviceRefused(
+        store: ArselStore,
+        requestId: String? = null,
+    ) {
+        store.deviceRefusals += 1
+        if (requestId != null) store.refusedRequestIds += requestId
+        store.deviceNotBeforeMs = System.currentTimeMillis() + RetryPolicy.backoffMs(store.deviceRefusals, null)
     }
 
     /** The body as queued, naming the installation this device is now (see [renewInstallation]). */

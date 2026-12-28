@@ -3,6 +3,7 @@ package sa.arsel.core.testing
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
+import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
 import androidx.work.impl.utils.taskexecutor.TaskExecutor
 import kotlinx.coroutines.Dispatchers
@@ -13,9 +14,8 @@ import java.util.UUID
 import java.util.concurrent.Executor
 
 /** Runs one real drain over [prefs], as WorkManager would once its wait is over. */
-internal fun drain(prefs: SharedPreferences) {
+internal fun drain(prefs: SharedPreferences): ListenableWorker.Result =
     runBlocking { PushSyncWorker(PrefsContext(prefs), workerParameters()).doWork() }
-}
 
 internal class PrefsContext(private val prefs: SharedPreferences) : ContextWrapper(null) {
     override fun getApplicationContext(): Context = this

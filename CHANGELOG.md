@@ -36,8 +36,11 @@ version: additive changes ship as minor releases, and anything breaking waits fo
   does not have no longer costs the device its secret either.
 - **Events waited while the organization had push switched off.** The server then refuses the device's
   registration, and everything behind it in the queue stayed there until it was dropped after seven
-  days. Events and an opt-out now go out regardless.
+  days. Events and an opt-out now go out regardless, at their usual pace. The registration is tried
+  again when the app is used, after a wait of its own of up to 7.5 minutes.
 - **An opt-out made offline was dropped after seven days.** It now stays queued until it is delivered.
+  While it cannot be sent, for example on a phone without a push token, it delays nothing else and
+  does not wake the app.
 - **`handlePushData()` answered `false` for an Arsel push without a message.** The backend's weekly
   silent check carries only `arsel_v`, so an app with its own `FirebaseMessagingService` could show it
   as a blank notification. It is now claimed, as `isArselData()` already did; nothing is shown, no
