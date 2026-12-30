@@ -209,6 +209,31 @@ class StateManagerTest {
     }
 
     @Test
+    fun `a logout the server has not confirmed keeps the device registering`() {
+        state.pushToken = "fcm-1"
+        store.deviceSecret = "dsk"
+        val before = state.anonymousId
+        state.clearForLogout()
+
+        // A registration from before the logout lands late: its hash must not pass for the logout's.
+        store.confirmRegistration(before, hash = "hash")
+        assertTrue(state.needsRegistration())
+
+        store.confirmRegistration(state.anonymousId, hash = "hash")
+        assertFalse(state.needsRegistration())
+    }
+
+    @Test
+    fun `only another externalId is somebody else`() {
+        assertFalse(state.isSomebodyElse("A"))
+        state.setAssertedIdentity(externalId = "A", email = null, phoneNumber = null)
+
+        assertFalse(state.isSomebodyElse("A"))
+        assertFalse(state.isSomebodyElse(null))
+        assertTrue(state.isSomebodyElse("B"))
+    }
+
+    @Test
     fun `a full reset yields a brand-new installation on the next registration`() {
         val installationId = state.installationId
         state.deviceSecret = "dsk_secret"

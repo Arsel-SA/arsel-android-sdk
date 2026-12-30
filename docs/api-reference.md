@@ -82,10 +82,11 @@ At least one argument must be non-blank; a call with none is logged and ignored.
 `phoneNumber` are shape-checked client-side (basic email shape; E.164 for phone, e.g.
 `+9665xxxxxxxx`) — an invalid value is rejected with a logged error rather than stored, because a
 stored bad identifier would turn every subsequent event into a permanent 400. Emits
-`arsel.identify` immediately.
+`arsel.identify` immediately, and again after a registration that no other event of this person follows.
 
-Changing `externalId` to a different value drops any stored email and phone — they belonged to the
-previous identity. Re-assert them if they carry over.
+Changing `externalId` to a different value is a change of person: it does what [`reset()`](#reset)
+does first, so the anonymous id rotates and the stored email and phone are dropped. Re-assert them if
+they carry over.
 
 Prefer `externalId` alone. See [Identity](identity.md).
 
@@ -99,7 +100,9 @@ fun reset()
 
 Logout. Clears the contact binding, **rotates the anonymous id**, and leaves the installation
 registered and receiving. The device re-registers under the new anonymous id, which is what moves
-its subscription off the previous person's contact.
+its subscription off the previous person's contact. In-app messages of the previous person are
+removed at once, also one on screen, and new ones arrive only after the server has confirmed that
+registration.
 
 **Not an unsubscribe** — see [`optOut()`](#optout).
 
@@ -138,7 +141,7 @@ Call it after your own primer. See [Push notifications](push-notifications.md#an
 ## `getInstallationId()` / `getAnonymousId()`
 
 ```kotlin
-fun getInstallationId(): String?    // names the HANDSET; survives logout
+fun getInstallationId(): String?    // names the HANDSET; survives logout, can change if the secret is lost
 fun getAnonymousId(): String?       // names the PERSON; rotated by reset()
 ```
 
@@ -146,7 +149,7 @@ Both `null` only before `initialize()`. They are not interchangeable — see
 [Identity](identity.md#three-ids-and-they-are-not-interchangeable).
 
 `getInstallationId()` is what you send to your own backend for the server-to-server contact binding
-path.
+path. Send it on every start: it changes when the device lost its secret and registers again.
 
 ---
 
@@ -210,6 +213,8 @@ fun isInitialized(): Boolean
 `handlePushData` claims a message in two phases — pending before the render, done after — so a render
 that throws releases the claim and FCM's redelivery gets another chance. Marking a message seen up
 front would suppress the notification *and* its engagements permanently on one transient failure.
+
+It also answers `true` for an Arsel push without a message. Nothing is shown or reported for it.
 
 The last two are wired to the SDK's own tap Activity and dismiss receiver; call them only if you
 route notifications yourself.

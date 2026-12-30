@@ -191,8 +191,8 @@ The SDK has **no event callback by design** — it must never call into a host t
   `pub_…` key. The SDK treats this as retryable and keeps trying, so fix the key and press
   **registerNow()**.
 - **Register returns 400** → usually a stale SDK build; re-run `publishToMavenLocal`.
-- **Engagements stay queued** → `hasDeviceSecret=false`. The secret is issued **once**, on first
-  registration. Clear app data and register again to mint a new installation.
+- **Engagements stay queued** → `hasDeviceSecret=false`. The device registers again by
+  itself, and comes back under a new installation id if needed. Press **registerNow()** to try at once.
 - **Sends fail with `SENDER_ID_MISMATCH`** → the app's Firebase project differs from the service
   account uploaded to Arsel.
 - **`Could not resolve sa.arsel:push-fcm`** → run `publishToMavenLocal` in the SDK repo.

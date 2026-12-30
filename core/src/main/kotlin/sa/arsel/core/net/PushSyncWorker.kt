@@ -5,10 +5,12 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import org.json.JSONObject
 import sa.arsel.core.Registry
+import sa.arsel.core.internal.PushBodies
 import sa.arsel.core.log.ArselLog
 import sa.arsel.core.model.AuthMode
 import sa.arsel.core.model.QueuedRequest
 import sa.arsel.core.store.ArselStore
+import java.util.UUID
 
 /**
  * Drains the persisted request queue. Instantiated by WorkManager (so it runs even after the app
@@ -19,6 +21,9 @@ import sa.arsel.core.store.ArselStore
  * backoff is reset by every `APPEND_OR_REPLACE` enqueue (see [RequestQueue]), so an app that kept
  * calling `track()` while rate-limited retried every ~10s forever. WorkManager still supplies the
  * wakeups; the persisted gate decides whether one does any network.
+ *
+ * A registration the server answers with 404 has a wait of its own, and is no failed drain: it can be
+ * refused for as long as the organization has push switched off, and events must not wait for that.
  */
 internal class PushSyncWorker(
     appContext: Context,
@@ -48,25 +53,37 @@ internal class PushSyncWorker(
         val settled = mutableSetOf<String>()
         var retry = false
         var retryAfterMs: Long? = null
+        // A registration is refused or waiting, and what the device sends after it keeps its place behind it.
+        var registrationWaits = false
+        var secretMissing = false
+        var secretArrived = false
+        var identityQueued = false
+        var identityDropped = false
 
         for (req in requests) {
-            if (DrainPolicy.isExpired(req.createdAtMs, startedAt)) {
+            if (DrainPolicy.isExpired(req.createdAtMs, startedAt) && !req.mustArrive) {
                 log.w("dropping request older than ${DrainPolicy.MAX_AGE_MS}ms: ${req.path}")
                 settled.add(req.id)
+                if (store.isFromPerson(req) && req.dedupeKey == null) identityDropped = true
                 continue
             }
+            if (req.authMode == AuthMode.NONE && DrainPolicy.isGated(store.deviceNotBeforeMs, startedAt)) registrationWaits = true
+            val behindIt = req.authMode == AuthMode.NONE || (req.authMode == AuthMode.DEVICE && !store.oldRegistrationServes)
+            if (registrationWaits && behindIt) continue
 
             val headers =
                 when (req.authMode) {
                     AuthMode.NONE -> emptyMap()
 
                     AuthMode.DEVICE -> {
-                        val secret = store.deviceSecret
+                        val secret = store.usableSecret
+                        if (secret == null && isLastPersonsAnswer(store, req)) {
+                            settled.add(req.id)
+                            continue
+                        }
                         if (secret == null) {
-                            // Nothing to authenticate with yet; only a registration mints one. Keep it
-                            // queued and make sure a registration is on its way, or this waits forever.
-                            requestReregistration(log)
-                            retry = true
+                            // Only a registration brings one. Every app start and foreground asks for it.
+                            secretMissing = true
                             continue
                         }
                         mapOf(ApiClient.HEADER_DEVICE_AUTH to secret)
@@ -92,24 +109,46 @@ internal class PushSyncWorker(
                     }
                 }
 
-            val response = http.post(req.path, req.body, headers, req.requiresDeviceAuth)
+            val unanswered = if (req.authMode == AuthMode.NONE) repeatRenewal(store, http, req.path, log) else null
+            val response = unanswered ?: http.post(req.path, currentBody(store, req), headers, req.requiresDeviceAuth)
             recordOutcome(store, req.path, response)
             when (response.result) {
                 ApiClient.Result.SUCCESS -> {
-                    applyConfirmed(store, req, response.body, log)
+                    if (applyConfirmed(store, req, response.body, log)) identityQueued = true
                     settled.add(req.id)
+                    if (store.isFromPerson(req)) releaseInApp(store)
+                    if (req.authMode == AuthMode.NONE) {
+                        if (store.usableSecret == null) renewInstallation(store, http, req, log)
+                        if (store.usableSecret != null) secretArrived = true
+                    }
                 }
-                ApiClient.Result.PERMANENT -> settled.add(req.id)
+                ApiClient.Result.PERMANENT -> {
+                    settled.add(req.id)
+                    if (store.isFromPerson(req) && req.dedupeKey == null) identityDropped = true
+                }
                 ApiClient.Result.REAUTH -> {
-                    // The secret is no longer accepted. Drop it and invalidate the device
-                    // fingerprint so the next registration mints a fresh one.
-                    log.w("device auth rejected — clearing secret and forcing re-registration")
-                    store.deviceSecret = null
-                    store.lastRegisteredHash = null
-                    requestReregistration(log)
-                    retry = true
+                    val dropped = isLastPersonsAnswer(store, req)
+                    if (dropped) settled.add(req.id)
+                    val sent = headers[ApiClient.HEADER_DEVICE_AUTH]
+                    if (sent != null && ApiClient.isUnknownDevice(response)) {
+                        log.w("device refused — registering again")
+                        store.markSecret(sent, refused = true)
+                        requestReregistration(log)
+                    } else if (!dropped) {
+                        retry = true
+                    }
                 }
                 ApiClient.Result.RETRYABLE -> {
+                    if (req.authMode == AuthMode.NONE && response.code == ApiClient.HTTP_NOT_FOUND) {
+                        if (isOnlyForASecret(store, req)) {
+                            settled.add(req.id) // the next recovery sends another
+                        } else {
+                            store.deviceNotBeforeMs = System.currentTimeMillis() + RetryPolicy.backoffMs(REFUSED_ATTEMPT, null)
+                            registrationWaits = true
+                            if (store.oldRegistrationServes) Registry.refreshInApp()
+                        }
+                        continue
+                    }
                     retry = true
                     // Parsed all along; until now nothing read it, so a 429's Retry-After was
                     // discarded and WorkManager's fixed curve was all that happened.
@@ -123,11 +162,15 @@ internal class PushSyncWorker(
         }
 
         store.removeRequests(settled)
+        // Also when the identity is dropped twice: in-app messages must not wait for good.
+        if (identityDropped && store.queueIdentityAgain()) identityQueued = true
+        if (!store.isPersonQueued()) releaseInApp(store)
 
         if (!retry) {
             store.consecutiveDrainFailures = 0
             store.retryNotBeforeMs = 0
-            return Result.success()
+            // What waited for a secret may be ahead of the registration that brought it.
+            return if (identityQueued || secretMissing && secretArrived) doWork() else Result.success()
         }
 
         val attempt = store.consecutiveDrainFailures + 1
@@ -149,6 +192,85 @@ internal class PushSyncWorker(
         return Result.retry()
     }
 
+    /** The device is registered as it is, and nobody else is using it: this only asked for another secret. */
+    private fun isOnlyForASecret(
+        store: ArselStore,
+        registration: QueuedRequest,
+    ): Boolean = !store.rebindPending && registration.commitHash != null && registration.commitHash == store.lastRegisteredHash
+
+    /** Sent once the new registration is in, it would be the next person's. */
+    private fun isLastPersonsAnswer(
+        store: ArselStore,
+        req: QueuedRequest,
+    ): Boolean = store.rebindPending && !store.isRepairing && req.path.endsWith("/in-app/events")
+
+    private fun releaseInApp(store: ArselStore) {
+        if (store.releaseInApp(System.currentTimeMillis())) Registry.refreshInApp()
+    }
+
+    /** The body as queued, naming the installation this device is now (see [renewInstallation]). */
+    private fun currentBody(
+        store: ArselStore,
+        req: QueuedRequest,
+    ): String {
+        if (req.authMode == AuthMode.CLIENT_KEY) return req.body
+        val body = runCatching { JSONObject(req.body) }.getOrNull() ?: return req.body
+        val id = store.installationId
+        if (body.optString(PushBodies.FIELD_INSTALLATION_ID, id) == id) return req.body
+        return body.put(PushBodies.FIELD_INSTALLATION_ID, id).toString()
+    }
+
+    /**
+     * [registration] went through and brought no secret, so it is sent once more under a new id. Always
+     * after it, never instead of it: the installation it replaces has to be up to date first.
+     */
+    private fun renewInstallation(
+        store: ArselStore,
+        http: ApiClient,
+        registration: QueuedRequest,
+        log: ArselLog,
+    ) {
+        if (!store.startRenewal(System.currentTimeMillis())) return
+        val id = UUID.randomUUID().toString()
+        val body = JSONObject(registration.body).put(PushBodies.FIELD_INSTALLATION_ID, id)
+        store.unconfirmedRenewal = body.toString()
+        sendRenewal(store, http, registration.path, body.toString(), log)
+    }
+
+    /**
+     * Repeats a new installation's request that was never answered, unchanged, before anything else is
+     * registered. Its answer when it is refused for now, which then goes for the next registration too.
+     */
+    private fun repeatRenewal(
+        store: ArselStore,
+        http: ApiClient,
+        path: String,
+        log: ArselLog,
+    ): ApiClient.Response? {
+        val body = store.unconfirmedRenewal ?: return null
+        return sendRenewal(store, http, path, body, log).takeIf { it.result == ApiClient.Result.RETRYABLE }
+    }
+
+    private fun sendRenewal(
+        store: ArselStore,
+        http: ApiClient,
+        path: String,
+        body: String,
+        log: ArselLog,
+    ): ApiClient.Response {
+        val response = http.post(path, body)
+        if (response.result == ApiClient.Result.SUCCESS) {
+            // Without a secret when the server had it already. The next recovery asks for another.
+            val secret = runCatching { JSONObject(response.body.orEmpty()) }.getOrNull()?.readString(FIELD_DEVICE_SECRET)
+            store.adoptInstallation(JSONObject(body).getString(PushBodies.FIELD_INSTALLATION_ID), secret)
+            captureRegistration(store, response.body, log)
+            log.w("device secret was lost — registered as a new installation")
+        } else if (response.result != ApiClient.Result.RETRYABLE) {
+            store.unconfirmedRenewal = null
+        }
+        return response
+    }
+
     /**
      * Diagnostics only — `Arsel.diagnostics()` reads this, nothing branches on it. Written for
      * every outcome including success, because "the last call succeeded" is exactly the fact that
@@ -167,11 +289,11 @@ internal class PushSyncWorker(
     /**
      * Best-effort nudge. The drain often runs in a process where the host has already called
      * `initialize()`; when it has not, the next `initialize()` re-registers anyway because the
-     * fingerprint was cleared.
+     * secret is marked refused.
      */
     private fun requestReregistration(log: ArselLog) {
         if (!Registry.initialized) return
-        runCatching { Registry.controller.registerNow() }
+        runCatching { Registry.controller.syncDeviceState() }
             .onFailure { log.w("could not schedule re-registration", it) }
     }
 
@@ -182,20 +304,30 @@ internal class PushSyncWorker(
          * would leave the SDK believing it had registered after a request that never reached the
          * server, and every later change would then be compared against a fingerprint the backend
          * never saw.
+         *
+         * True when the stored identity was queued to follow a registration.
          */
         fun applyConfirmed(
             store: ArselStore,
             req: QueuedRequest,
             body: String?,
             log: ArselLog,
-        ) {
-            req.commitHash?.let { store.lastRegisteredHash = it }
+        ): Boolean {
             // Only ever set: the binding lives on the backend, and a later anonymous
             // re-registration does not undo it. Clearing it is [ArselStore.clearIdentity]'s alone.
             // Registration is the only unauthenticated request, so AuthMode.NONE is what keys the
             // response capture. Reading every 2xx body would let an events-API ack — which also
             // carries a `status` field, spelling "accepted" — clobber the subscription status.
-            if (req.authMode == AuthMode.NONE) captureRegistration(store, body, log)
+            if (req.authMode != AuthMode.NONE) {
+                req.commitHash?.let { store.lastRegisteredHash = it }
+                return false
+            }
+            captureRegistration(store, body, log)
+            val sent = runCatching { JSONObject(req.body).optString(PushBodies.FIELD_ANONYMOUS_ID) }.getOrNull()
+            val wasPending = store.rebindPending
+            val queued = store.confirmRegistration(sent, req.commitHash)
+            if (wasPending && !store.rebindPending && store.inAppNotBeforeMs == 0L) Registry.refreshInApp()
+            return queued
         }
 
         /**
@@ -220,6 +352,8 @@ internal class PushSyncWorker(
         /** `optString` renders a JSON null as the literal "null" on Android, so the check is required. */
         private fun JSONObject.readString(key: String): String? = if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() }
 
+        /** Far enough up [RetryPolicy]'s curve for its longest wait. */
+        private const val REFUSED_ATTEMPT = 7
         private const val FIELD_DEVICE_SECRET = "deviceSecret"
         private const val FIELD_SUBSCRIPTION_ID = "subscriptionId"
         private const val FIELD_STATUS = "status"

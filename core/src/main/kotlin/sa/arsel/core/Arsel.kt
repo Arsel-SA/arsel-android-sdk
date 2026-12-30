@@ -83,7 +83,8 @@ public object Arsel {
 
     /**
      * The backend's PRIMARY identity for this **device**, stable across FCM token rotations. Hand
-     * it to your own backend to bind a contact server-to-server.
+     * it to your own backend to bind a contact server-to-server, on every start: it changes when the
+     * device lost its secret and registers again.
      *
      * Not a person: it survives logout by design, so it must never be used as a user identifier.
      * [getAnonymousId] is the person-shaped one.
@@ -126,6 +127,8 @@ public object Arsel {
      * Prefer [externalId] alone. It binds the contact without shipping the user's email address
      * through the app, and it is the one identifier that does not change under them.
      *
+     * A different [externalId] than the current one is a change of person, and does a [reset] first.
+     *
      * This asserts identity from the client. Where the identifier must not be trusted from the
      * device at all, register the device from your own backend instead.
      */
@@ -154,7 +157,12 @@ public object Arsel {
                 Registry.log.w("identify() needs at least one valid externalId, email or phoneNumber")
                 return@guarded
             }
+            val somebodyElse = Registry.state.isSomebodyElse(id)
             Registry.state.setAssertedIdentity(externalId = id, email = mail, phoneNumber = phone)
+            if (somebodyElse) {
+                Registry.inApp.clearAudience()
+                Registry.controller.syncDeviceState()
+            }
             // Sent immediately rather than waiting for the host's next track(): the merge is what the
             // caller asked for, and deferring it would leave the two contacts split until something
             // unrelated happens to fire.
@@ -278,6 +286,7 @@ public object Arsel {
     public fun reset(): Unit =
         guarded {
             Registry.state.clearForLogout()
+            Registry.inApp.clearAudience()
             Registry.controller.syncDeviceState()
         }
 
@@ -320,7 +329,8 @@ public object Arsel {
                 Registry.inApp.onSyncRequested()
                 return@runCatching true
             }
-            val msg = ArselPushMessage.fromData(data) ?: return false
+            // Ours, with no message in it. Claimed, or a host that shows whatever we leave would show it blank.
+            val msg = ArselPushMessage.fromData(data) ?: return@runCatching isArselData(data)
             val now = System.currentTimeMillis()
             // Atomic claim: two redeliveries can land on two binder threads at once.
             if (!Registry.store.claimMessage(msg.messageId, now)) return true

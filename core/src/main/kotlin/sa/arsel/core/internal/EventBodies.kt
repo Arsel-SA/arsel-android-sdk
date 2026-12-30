@@ -58,6 +58,12 @@ internal object EventBodies {
             .put(FIELD_PHONE_NUMBER, phoneNumber)
     }
 
+    /** Whether two event bodies are from the same person, identified the same way. */
+    fun isSamePerson(
+        one: JSONObject,
+        other: JSONObject,
+    ): Boolean = IDENTITY_FIELDS.all { one.optString(it) == other.optString(it) }
+
     /**
      * `data` must be a JSON object. Values the wire cannot carry are stringified rather than
      * dropped: a customer who put a Date in a property is better served by a readable string in
@@ -92,6 +98,7 @@ internal object EventBodies {
     private const val FIELD_EXTERNAL_ID = "external_id"
     private const val FIELD_EMAIL = "email"
     private const val FIELD_PHONE_NUMBER = "phone_number"
+    private val IDENTITY_FIELDS = listOf(FIELD_ANONYMOUS_ID, FIELD_EXTERNAL_ID, FIELD_EMAIL, FIELD_PHONE_NUMBER)
     private const val FIELD_DATA = "data"
     private const val FIELD_TIMESTAMP = "timestamp"
 }

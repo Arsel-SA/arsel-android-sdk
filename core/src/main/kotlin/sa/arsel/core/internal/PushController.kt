@@ -70,7 +70,10 @@ internal class PushController(
 
     /** Register unconditionally. */
     fun registerNow() {
-        launchGuarded("registration") { register(force = true) }
+        launchGuarded("registration") {
+            state.endRegistrationWait()
+            register(force = true)
+        }
     }
 
     /** Durable, non-resurrectable opt-out. */
@@ -80,7 +83,7 @@ internal class PushController(
             request(
                 "${base()}/subscriptions/unsubscribe",
                 PushBodies.unsubscribe(state.installationId),
-                dedupeKey = DEDUPE_UNSUBSCRIBE,
+                dedupeKey = QueuedRequest.DEDUPE_UNSUBSCRIBE,
                 authMode = AuthMode.DEVICE,
             ),
         )
@@ -106,7 +109,7 @@ internal class PushController(
         registrationMutex.withLock {
             val deviceToken = state.pushToken ?: return@withLock
             val device = DeviceInfo.collect(context, state.notificationPermissionRequested)
-            if (!force && state.hasReportedCurrentState(device)) return@withLock
+            if (!force && !state.mayRegister(device)) return@withLock
 
             // Registration is the one call that cannot present a device secret: it is what mints it.
             queue.enqueue(
@@ -188,7 +191,6 @@ internal class PushController(
 
     private companion object {
         const val DEDUPE_REGISTER = "register"
-        const val DEDUPE_UNSUBSCRIBE = "unsubscribe"
         const val DEDUPE_STATE = "state"
     }
 }

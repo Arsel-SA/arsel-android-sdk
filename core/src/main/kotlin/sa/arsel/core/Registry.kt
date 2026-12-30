@@ -86,7 +86,7 @@ internal object Registry {
             PushController(appContext, cfg, state, queue, scope, log) {
                 Arsel.fcmBridge?.requestCurrentToken()
             }
-        inApp = InAppController(cfg.clientKey, store, queue::enqueue, scope, log)
+        inApp = InAppController(cfg.clientKey, store, queue::enqueue, scope, log, onSecretRefused = { controller.syncDeviceState() })
         // The observer is passed into the constructor rather than attached later: Registry.init
         // fires the cold-start session below, BEFORE Arsel.initialize returns, so anything wired
         // from outside would miss the first arsel.session_start of every cold start.
@@ -94,6 +94,9 @@ internal object Registry {
         sessions = SessionTracker(store, events)
         installs =
             InstallTracker(store, events, { DeviceInfo.appVersion(appContext) }, BuildConfig.SDK_VERSION)
+        // Before anything reads the anonymous id or the cached in-app messages.
+        runCatching { if (store.repairIdentity()) queue.scheduleDrain() }
+            .onFailure { log.w("identity repair failed", it) }
         initialized = true
         watchForeground()
         // Ahead of the first session, so the install leads the timeline.
@@ -110,6 +113,11 @@ internal object Registry {
         }
         runCatching { inApp.start(refresh = visible) }
             .onFailure { log.w("in-app start failed", it) }
+    }
+
+    /** In-app messages waited for this. A process nobody is looking at leaves the fetch to the first foreground. */
+    fun refreshInApp() {
+        if (initialized && !inAppFetchDeferred) inApp.refresh(force = true)
     }
 
     private fun isProcessInForeground(): Boolean =
@@ -165,6 +173,7 @@ internal object Registry {
                 // would silently be offered as the clock instead.
                 track = { name, properties -> events.track(name, properties) },
             )
+        inApp.closeShown = presenter::closeForNextPerson
         inApp.presenter = presenter::present
     }
 }

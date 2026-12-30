@@ -13,6 +13,7 @@ import sa.arsel.core.model.QueuedRequest
 import sa.arsel.core.testing.FakeSharedPreferences
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * The durable state the SDK cannot re-derive: the installation identity, the one-time device
@@ -154,6 +155,36 @@ class ArselStoreTest {
         val ids = store.getRequests().map { it.id }
         assertEquals(appended, ids.size)
         assertFalse(ids.contains("drained"))
+    }
+
+    @Test
+    fun `an enqueue that overlaps the worker's cleanup is kept`() {
+        // The app and the worker each hold their own store over the same file.
+        var betweenReadAndWrite: (() -> Unit)? = null
+        val shared =
+            object : FakeSharedPreferences() {
+                override fun getString(
+                    key: String,
+                    defValue: String?,
+                ): String? {
+                    val value = super.getString(key, defValue)
+                    if (key == ArselStore.KEY_QUEUE) betweenReadAndWrite?.also { betweenReadAndWrite = null }?.invoke()
+                    return value
+                }
+            }
+        val app = ArselStore(shared)
+        val worker = ArselStore(shared)
+        app.addRequest(request("sent"))
+        lateinit var late: Thread
+        betweenReadAndWrite = {
+            late = thread { app.addRequest(request("new")) }
+            late.join(OVERLAP_MS)
+        }
+
+        worker.removeRequests(setOf("sent"))
+        late.join()
+
+        assertEquals(listOf("new"), app.getRequests().map { it.id })
     }
 
     @Test
@@ -310,5 +341,6 @@ class ArselStoreTest {
         /** 2026-08-07T12:00:00Z. */
         const val NOW_MS = 1_786_104_000_000L
         const val TIMEOUT_SECONDS = 10L
+        const val OVERLAP_MS = 300L
     }
 }

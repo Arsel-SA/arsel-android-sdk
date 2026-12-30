@@ -33,8 +33,8 @@ All under the configured `baseUrl`. Every request carries `X-Arsel-SDK: android/
   `osVersion`, `deviceModel`, `deviceManufacturer`, `deviceTimezone` (IANA), `deviceLocale` (BCP-47)
 
 The first successful create returns a `deviceSecret`, issued exactly once. The SDK persists it and
-presents it as `X-Arsel-Device-Auth` on every subsequent mutation; an installation that loses it
-cannot authenticate again (clear app data to mint a new installation).
+presents it as `X-Arsel-Device-Auth` on every subsequent mutation. A device that loses it registers again
+by itself, and gets a new installation id if the server gives no secret for the old one.
 
 `POST …/subscriptions/state` reports permission changes and FCM token rotations.
 
