@@ -43,9 +43,14 @@ To upgrade, update the dependency. Then check the points above.
 - **A device that lost its secret, or whose secret was refused, stayed cut off until a reinstall.** It
   registers again by itself, and becomes a new installation if needed, at most once an hour.
 - **Events waited behind a registration the server answered with a 404.** They now go out at their usual
-  pace, and the registration is tried again when the app is used.
+  pace, and the registration is tried again when the app is used. So does an opt-out, unless a `reset()` or
+  a change of person came before it and is not registered yet.
+- **Events waited while the server answered an opt-out with a 429 or a 5xx.** They now go out each time the
+  opt-out is tried again.
 - **An opt-out that could not be sent for seven days, or while 200 other requests were waiting, was dropped.**
   It now stays queued.
+- **Two opt-outs around a logout made offline became one,** and an opt-out called right after `reset()` could
+  be sent ahead of the logout. Both are kept now, and sent in their order.
 - **In-app answers over 4096 characters were cut off,** so none of their messages showed.
 - **An event tracked while the queue was being cleaned up could be lost.**
 - **Messages fetched before a logout could still appear after it.**

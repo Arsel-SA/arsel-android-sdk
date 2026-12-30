@@ -55,12 +55,16 @@ internal class PushSyncWorker(
         var retryAfterMs: Long? = null
         // A registration is refused or waiting, and what the device sends after it keeps its place behind it.
         var registrationWaits = false
+        // A request that never expires is refused for now. Events do not depend on it, everything else does.
+        var onlyEvents = false
+        var optOutWaited = false
         var secretMissing = false
         var secretArrived = false
         var identityQueued = false
         var identityDropped = false
 
         for (req in requests) {
+            if (req.id in settled) continue
             if (DrainPolicy.isExpired(req.createdAtMs, startedAt) && !req.mustArrive) {
                 log.w("dropping request older than ${DrainPolicy.MAX_AGE_MS}ms: ${req.path}")
                 settled.add(req.id)
@@ -68,8 +72,14 @@ internal class PushSyncWorker(
                 continue
             }
             if (req.authMode == AuthMode.NONE && DrainPolicy.isGated(store.deviceNotBeforeMs, startedAt)) registrationWaits = true
-            val behindIt = req.authMode == AuthMode.NONE || (req.authMode == AuthMode.DEVICE && !store.oldRegistrationServes)
+            val behindIt =
+                req.authMode == AuthMode.NONE || (req.authMode == AuthMode.DEVICE && !store.oldRegistrationServes && !req.isOptOut)
             if (registrationWaits && behindIt) continue
+            if (onlyEvents && req.authMode != AuthMode.CLIENT_KEY) continue
+            if (req.isOptOut && isAheadOfItsPerson(store, req)) {
+                optOutWaited = true
+                continue
+            }
 
             val headers =
                 when (req.authMode) {
@@ -116,6 +126,8 @@ internal class PushSyncWorker(
                 ApiClient.Result.SUCCESS -> {
                     if (applyConfirmed(store, req, response.body, log)) identityQueued = true
                     settled.add(req.id)
+                    // The last person's too, if it is still here: it would count for this one again.
+                    if (req.isOptOut && !store.rebindPending) settled += store.getRequests().filter { it.isOptOut }.map { it.id }
                     if (store.isFromPerson(req)) releaseInApp(store)
                     if (req.authMode == AuthMode.NONE) {
                         if (store.usableSecret == null) renewInstallation(store, http, req, log)
@@ -152,7 +164,11 @@ internal class PushSyncWorker(
                     retry = true
                     // Parsed all along; until now nothing read it, so a 429's Retry-After was
                     // discarded and WorkManager's fixed curve was all that happened.
-                    retryAfterMs = response.retryAfterMs
+                    retryAfterMs = listOfNotNull(retryAfterMs, response.retryAfterMs).maxOrNull()
+                    if ((unanswered != null || req.isOptOut) && response.code != ApiClient.CODE_NO_RESPONSE) {
+                        onlyEvents = true
+                        continue
+                    }
                     // Stop the drain outright: WorkManager's backoff carries the wait, and
                     // continuing would let a later request overtake this one — the queue's
                     // oldest-first ordering guarantee, shared with the web SDK.
@@ -169,8 +185,9 @@ internal class PushSyncWorker(
         if (!retry) {
             store.consecutiveDrainFailures = 0
             store.retryNotBeforeMs = 0
-            // What waited for a secret may be ahead of the registration that brought it.
-            return if (identityQueued || secretMissing && secretArrived) doWork() else Result.success()
+            // What waited for a registration may be ahead of it.
+            val released = secretMissing && secretArrived || optOutWaited && !store.rebindPending
+            return if (identityQueued || released) doWork() else Result.success()
         }
 
         val attempt = store.consecutiveDrainFailures + 1
@@ -203,6 +220,12 @@ internal class PushSyncWorker(
         store: ArselStore,
         req: QueuedRequest,
     ): Boolean = store.rebindPending && !store.isRepairing && req.path.endsWith("/in-app/events")
+
+    /** Made after a logout that is not confirmed yet: sent now, it would count for the person who left. */
+    private fun isAheadOfItsPerson(
+        store: ArselStore,
+        optOut: QueuedRequest,
+    ): Boolean = store.rebindPending && !store.isRepairing && optOut.person == store.anonymousId
 
     private fun releaseInApp(store: ArselStore) {
         if (store.releaseInApp(System.currentTimeMillis())) Registry.refreshInApp()

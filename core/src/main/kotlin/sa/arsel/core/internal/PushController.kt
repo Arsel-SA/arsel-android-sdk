@@ -85,7 +85,7 @@ internal class PushController(
                 PushBodies.unsubscribe(state.installationId),
                 dedupeKey = QueuedRequest.DEDUPE_UNSUBSCRIBE,
                 authMode = AuthMode.DEVICE,
-            ),
+            ).copy(person = state.anonymousId),
         )
     }
 
