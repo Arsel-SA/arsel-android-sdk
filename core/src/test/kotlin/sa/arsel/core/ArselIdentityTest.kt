@@ -10,9 +10,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import sa.arsel.core.model.QueuedRequest
+import sa.arsel.core.net.RequestQueue
 import sa.arsel.core.store.ArselStore
 import sa.arsel.core.testing.FakeBackend
 import sa.arsel.core.testing.FakeSharedPreferences
+import sa.arsel.core.testing.FakeWorkManager
 import sa.arsel.core.testing.answer
 import sa.arsel.core.testing.drain
 import sa.arsel.core.testing.settle
@@ -250,6 +252,28 @@ class ArselIdentityTest {
             assertEquals(FakeBackend.bundleOf("for-A"), store.inAppCatalogue)
             store.inAppCatalogue = FakeBackend.bundleOf("for-nobody")
         }
+    }
+
+    @Test
+    fun `an app killed before the identity was queued sends it on the next start`() {
+        showApp()
+        Arsel.setPushToken("fcm-1")
+        settle()
+        drain(prefs)
+        backend.calls.clear()
+        store.addIdentity("A", null, null)
+        assertTrue(store.getRequests().isEmpty())
+
+        stopRegistry()
+        val work = FakeWorkManager.install()
+        startRegistry(prefs, backend.url)
+        settle()
+        FakeWorkManager.remove()
+        assertTrue(RequestQueue.UNIQUE_WORK in work.scheduled)
+        drain(prefs)
+
+        assertEquals("A", backend.calls.single { it.path == ArselStore.EVENTS_PATH }.body.getString("external_id"))
+        assertTrue(store.inAppNotBeforeMs < ArselStore.IAM_HELD)
     }
 
     @Test

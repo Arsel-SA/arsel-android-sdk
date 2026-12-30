@@ -45,6 +45,7 @@ internal class PushSyncWorker(
         }
 
         val http = ApiClient(baseUrl, store.networkTimeoutMs, log)
+        store.queueIdentityAgain()
         val requests = store.getRequests()
         if (requests.isEmpty()) return Result.success()
 
