@@ -22,7 +22,8 @@ internal class StateManager(private val store: ArselStore) {
      *
      * A call that changes [externalId] to a *different* value is a different person: the stored
      * email and phone belonged to the previous identity, and carrying them forward would merge two
-     * users' identifiers onto one contact server-side. They are dropped unless re-asserted.
+     * users' identifiers onto one contact server-side. They are dropped unless re-asserted, and the
+     * rest of [clearForLogout] happens with it.
      */
     fun setAssertedIdentity(
         externalId: String?,
@@ -30,16 +31,11 @@ internal class StateManager(private val store: ArselStore) {
         phoneNumber: String?,
     ) {
         if (isSomebodyElse(externalId)) {
-            store.identifiedEmail = null
-            store.identifiedPhone = null
+            store.clearIdentity(externalId, email, phoneNumber)
+        } else {
+            store.addIdentity(externalId, email, phoneNumber)
         }
-        externalId?.let { store.externalId = it }
-        email?.let { store.identifiedEmail = it }
-        phoneNumber?.let { store.identifiedPhone = it }
     }
-
-    /** See [ArselStore.optedOut]. */
-    val optedOut: Boolean get() = store.optedOut
 
     /** Whether [externalId] names a person other than the one stored. The first login does not. */
     fun isSomebodyElse(externalId: String?): Boolean {
@@ -96,7 +92,7 @@ internal class StateManager(private val store: ArselStore) {
     }
 
     fun hasReportedCurrentState(device: DeviceSnapshot): Boolean =
-        pushToken != null && store.lastRegisteredHash == currentDeviceHash(device)
+        pushToken != null && !store.rebindPending && store.lastRegisteredHash == currentDeviceHash(device)
 
     /**
      * Whether the next report must be a registration rather than a state report. Only registration
@@ -104,7 +100,19 @@ internal class StateManager(private val store: ArselStore) {
      * the hash — so a logged-out device reported through state would stay bound to the previous
      * person and keep receiving their pushes.
      */
-    fun needsRegistration(): Boolean = deviceSecret == null || store.lastRegisteredHash == null || store.rebindPending
+    fun needsRegistration(): Boolean = store.usableSecret == null || store.lastRegisteredHash == null || store.rebindPending
+
+    /**
+     * Whether a registration may go out now. One that only asks for another secret is limited to one an
+     * hour; one with news for the server is not.
+     */
+    fun mayRegister(device: DeviceSnapshot): Boolean =
+        !hasReportedCurrentState(device) || (needsRegistration() && store.startRecovery(System.currentTimeMillis()))
+
+    /** Lets a registration the server refused be tried at once. */
+    fun endRegistrationWait() {
+        store.deviceNotBeforeMs = 0
+    }
 
     /**
      * Logout. Drops who the device belonged to but keeps the installation id and device secret:

@@ -26,7 +26,7 @@ public class ArselDiagnostics internal constructor(
     public val anonymousId: String?,
     /** True once `identify()` has asserted at least one identifier for this user. */
     public val hasAssertedIdentity: Boolean,
-    /** Whether the one-time registration secret is held. False means no authed call can succeed. */
+    /** Whether a registration secret is held that the server has not refused. False means no authed call can succeed. */
     public val hasDeviceSecret: Boolean,
     /** Whether an FCM registration token has been captured. False means nothing can be delivered. */
     public val hasPushToken: Boolean,

@@ -85,8 +85,8 @@ The SDK emits these itself. Your `track()` cannot create or overwrite them.
 | --- | --- | --- |
 | `arsel.app_installed` | the first launch after this app is installed | `app_version`, `sdk_version`, `platform` |
 | `arsel.session_start` | the app comes to the foreground, cold or after 30+ minutes away | — |
-| `arsel.session_end` | discovered on the **next** foreground, backdated to when the app left | `duration_seconds` |
-| `arsel.identify` | `identify()` supplied at least one identifier | — |
+| `arsel.session_end` | discovered on the **next** foreground, backdated to when the app left. Not sent for a session that `reset()` or a change of person ended | `duration_seconds` |
+| `arsel.identify` | `identify()` supplied at least one identifier, or the device registered again for somebody logged in. Mind this in automations that start on it | — |
 | `arsel.screen_view` | `screen()` was called | `screen_name`, plus whatever you passed |
 
 ## Installs
@@ -142,10 +142,10 @@ them.
 | --- | --- |
 | `2xx` | delivered |
 | `408`, `429`, `5xx` | retryable |
-| `404` | retryable — an org whose push channel isn't switched on yet answers this, and giving up would strand an install that would have worked tomorrow. Events and an opt-out behind a refused registration still go out at their usual pace; the registration is tried again when the app is used, up to 7.5 minutes apart |
+| `404` | retryable — an org whose push channel isn't switched on yet answers this, and giving up would strand an install that would have worked tomorrow. Events behind a refused registration still go out; the registration is tried again when the app is used, 5 to 7.5 minutes later at the earliest |
 | no response (offline, DNS, TLS) | retryable |
-| `404` on a device route, with the plain message `Not Found` | the device registers again, and gets a new installation id if the server gives no secret for the old one |
-| any other `404`, `401` or `403` on a device route | the request stays queued and is tried again when the app is used; others go past it without waiting |
+| `404` on a device route, with the plain message `Not Found` | the device registers again, and gets a new installation id, at most once an hour, if the server gives no secret for the old one |
+| any other `404`, `401` or `403` on a device route | retryable |
 | any other `4xx` | permanent — dropped |
 
 WorkManager owns the *schedule* — when the process is woken — but not the retry timing. After a

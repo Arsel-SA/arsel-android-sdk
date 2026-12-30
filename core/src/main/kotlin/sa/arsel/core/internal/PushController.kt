@@ -2,7 +2,6 @@ package sa.arsel.core.internal
 
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -16,7 +15,6 @@ import sa.arsel.core.model.EngagementRecord
 import sa.arsel.core.model.QueuedRequest
 import sa.arsel.core.net.RequestQueue
 import sa.arsel.core.state.StateManager
-import sa.arsel.core.store.ArselStore
 import java.util.UUID
 
 /**
@@ -71,18 +69,10 @@ internal class PushController(
     }
 
     /** Register unconditionally. */
-    fun registerNow(): Job = launchGuarded("registration") { register(force = true) }
-
-    /**
-     * The same device once more, for its push address only. It names no person unless a registration is due
-     * anyway: the server would move a device the app's own backend linked to the anonymous contact.
-     */
-    fun registerAgain(): Job = launchGuarded("registration") { register(force = true, keepsContact = true) }
-
-    /** Keep the push token alive on a phone nobody opens the app on. Not for somebody who opted out. */
-    fun keepTokenFresh() {
-        launchGuarded("token refresh scheduling") {
-            if (state.optedOut) queue.cancelTokenRefresh() else queue.scheduleTokenRefresh()
+    fun registerNow() {
+        launchGuarded("registration") {
+            state.endRegistrationWait()
+            register(force = true)
         }
     }
 
@@ -93,11 +83,10 @@ internal class PushController(
             request(
                 "${base()}/subscriptions/unsubscribe",
                 PushBodies.unsubscribe(state.installationId),
-                dedupeKey = DEDUPE_UNSUBSCRIBE,
+                dedupeKey = QueuedRequest.DEDUPE_UNSUBSCRIBE,
                 authMode = AuthMode.DEVICE,
-            ).copy(person = state.anonymousId),
+            ),
         )
-        queue.cancelTokenRefresh()
     }
 
     fun engagement(record: EngagementRecord) {
@@ -116,33 +105,29 @@ internal class PushController(
 
     // --- registration ---
 
-    private suspend fun register(
-        force: Boolean,
-        keepsContact: Boolean = false,
-    ) = registrationMutex.withLock {
-        val deviceToken = state.pushToken ?: return@withLock
-        val device = DeviceInfo.collect(context, state.notificationPermissionRequested)
-        if (!force && !state.needsRegistration() && state.hasReportedCurrentState(device)) return@withLock
+    private suspend fun register(force: Boolean) =
+        registrationMutex.withLock {
+            val deviceToken = state.pushToken ?: return@withLock
+            val device = DeviceInfo.collect(context, state.notificationPermissionRequested)
+            if (!force && !state.mayRegister(device)) return@withLock
 
-        // Asked in here: a logout a moment ago has to be in the body, or this would replace its registration.
-        val person = state.anonymousId.takeIf { !keepsContact || state.needsRegistration() }
-        // Registration is the one call that cannot present a device secret: it is what mints it.
-        queue.enqueue(
-            request(
-                "${base()}/subscriptions",
-                PushBodies.register(
-                    state.installationId,
-                    deviceToken,
-                    person,
-                    device,
+            // Registration is the one call that cannot present a device secret: it is what mints it.
+            queue.enqueue(
+                request(
+                    "${base()}/subscriptions",
+                    PushBodies.register(
+                        state.installationId,
+                        deviceToken,
+                        state.anonymousId,
+                        device,
+                    ),
+                    dedupeKey = DEDUPE_REGISTER,
+                    authMode = AuthMode.NONE,
+                    commitHash = state.currentDeviceHash(device),
                 ),
-                dedupeKey = DEDUPE_REGISTER,
-                authMode = AuthMode.NONE,
-                commitHash = state.currentDeviceHash(device),
-            ),
-        )
-        log.d("register enqueued")
-    }
+            )
+            log.d("register enqueued")
+        }
 
     // --- device state ---
 
@@ -182,10 +167,11 @@ internal class PushController(
     private fun launchGuarded(
         what: String,
         block: suspend () -> Unit,
-    ): Job =
+    ) {
         scope.launch {
             runCatching { block() }.onFailure { log.w("$what failed", it) }
         }
+    }
 
     private fun request(
         path: String,
@@ -205,7 +191,6 @@ internal class PushController(
 
     private companion object {
         const val DEDUPE_REGISTER = "register"
-        const val DEDUPE_UNSUBSCRIBE = ArselStore.DEDUPE_UNSUBSCRIBE
         const val DEDUPE_STATE = "state"
     }
 }

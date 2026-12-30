@@ -6,7 +6,7 @@ How a handset becomes a person, and what happens to the history it built before 
 
 | | Names | Survives logout | Getter |
 | --- | --- | --- | --- |
-| `installationId` | the **handset** | **yes** — it is the same device | `getInstallationId()` |
+| `installationId` | the **handset** | yes, but it can change if the device loses its secret | `getInstallationId()` |
 | `anonymousId` | the **person** using it | no — `reset()` rotates it | `getAnonymousId()` |
 | `contactId` | the Arsel contact | n/a | server-side only |
 
@@ -62,7 +62,7 @@ its events attach to, and `identify()` afterwards merges that contact forward �
 token round-trip.
 
 When your backend already knows who this is at login and you want the binding asserted server-side
-instead, read `getInstallationId()`, send it to your backend, and have it call
+instead, read `getInstallationId()`, send it to your backend on every start (it can change), and have it call
 `POST /v1/push/devices` with your secret API key. That path is authoritative and overrides the
 anonymous binding.
 
@@ -134,8 +134,12 @@ Arsel.optOut()   // the user asked to stop receiving notifications
 
 These are not the same call and cannot be substituted for each other.
 
-`identify()` with an `externalId` other than the current one starts with the same steps as `reset()`,
-so an app that skips the logout does not leave the device with the previous person.
+`identify()` with an `externalId` other than the current one does a `reset()` first, so an app that
+skips the logout does not leave the device with the previous person. Either way the open session ends
+without an `arsel.session_end`, and an in-app message on screen closes without a dismissal.
+
+Another email or phone number alone is not a change of person. Without an `externalId`, call `reset()`
+before somebody else logs in.
 
 | | `reset()` | `optOut()` |
 | --- | --- | --- |
@@ -163,6 +167,6 @@ anonymous installs are two people until one of them says otherwise.
 | `identify()` on every screen | Harmless but pointless — identifiers persist |
 | Using `installationId` as the user id | Shared-device history and notification leaks |
 | `optOut()` on logout | The handset is unreachable for the life of the install |
-| Never calling `reset()` | On a shared device, one contact accumulates several people |
+| Never calling `reset()` | The device stays with whoever logged out, and without an `externalId` one contact accumulates several people |
 | Identifying with your old vendor's id | You inherit a key you cannot join on or re-assert |
 | Shipping the secret API key in the APK | Anyone can unzip an APK; use the `pub_…` client key |

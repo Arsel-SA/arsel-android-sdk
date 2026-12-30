@@ -10,7 +10,6 @@ import sa.arsel.core.internal.Identifiers
 import sa.arsel.core.model.ArselPushMessage
 import sa.arsel.core.model.EngagementEvent
 import sa.arsel.core.model.EngagementRecord
-import sa.arsel.core.net.TokenRefreshWorker
 import sa.arsel.core.notification.NotificationPermission
 import sa.arsel.core.notification.Notifications
 import sa.arsel.core.notification.RenderResult
@@ -58,7 +57,7 @@ public object Arsel {
     @Volatile
     private var configError: String? = null
 
-    /** Idempotent. Call once from Application.onCreate(): Android also starts the app without an Activity. */
+    /** Idempotent. Call once from Application.onCreate(). */
     @JvmStatic
     public fun initialize(
         context: Context,
@@ -77,17 +76,15 @@ public object Arsel {
             Registry.init(context, config)
             warnIfFirebaseMissing()
             Notifications.ensureDefaultChannel(Registry.appContext, config) // channel at init, not lazily
-            fcmBridge?.let {
-                it.requestCurrentToken()
-                Registry.controller.keepTokenFresh()
-            }
+            fcmBridge?.requestCurrentToken()
             Registry.controller.syncDeviceState()
         }.onFailure { Log.e(TAG, "initialize failed", it) }
     }
 
     /**
      * The backend's PRIMARY identity for this **device**, stable across FCM token rotations. Hand
-     * it to your own backend to bind a contact server-to-server.
+     * it to your own backend to bind a contact server-to-server, on every start: it changes when the
+     * device lost its secret and registers again.
      *
      * Not a person: it survives logout by design, so it must never be used as a user identifier.
      * [getAnonymousId] is the person-shaped one.
@@ -130,6 +127,8 @@ public object Arsel {
      * Prefer [externalId] alone. It binds the contact without shipping the user's email address
      * through the app, and it is the one identifier that does not change under them.
      *
+     * A different [externalId] than the current one is a change of person, and does a [reset] first.
+     *
      * This asserts identity from the client. Where the identifier must not be trusted from the
      * device at all, register the device from your own backend instead.
      */
@@ -158,10 +157,12 @@ public object Arsel {
                 Registry.log.w("identify() needs at least one valid externalId, email or phoneNumber")
                 return@guarded
             }
-            // Somebody else logs in without a logout in between: the same as a logout first, or this
-            // device stays on the previous person's contact and keeps receiving their messages.
-            if (Registry.state.isSomebodyElse(id)) forgetPerson()
+            val somebodyElse = Registry.state.isSomebodyElse(id)
             Registry.state.setAssertedIdentity(externalId = id, email = mail, phoneNumber = phone)
+            if (somebodyElse) {
+                Registry.inApp.clearAudience()
+                Registry.controller.syncDeviceState()
+            }
             // Sent immediately rather than waiting for the host's next track(): the merge is what the
             // caller asked for, and deferring it would leave the two contacts split until something
             // unrelated happens to fire.
@@ -262,23 +263,12 @@ public object Arsel {
             Registry.controller.flushNow()
         }
 
-    /**
-     * Usually automatic via ArselPushService; public for hosts with their own service. Takes what
-     * Firebase hands to `onNewToken`, or to `onRegistered` in an app that uses installation IDs.
-     *
-     * @param isInstallationId true from `onRegistered`. An ID stays the same when Firebase renews it, so the
-     *   weekly check registers the device again instead of waiting for another one.
-     */
+    /** Usually automatic via ArselPushService.onNewToken; public for hosts with their own service. */
     @JvmStatic
-    @JvmOverloads
-    public fun setPushToken(
-        token: String,
-        isInstallationId: Boolean = false,
-    ): Unit =
+    public fun setPushToken(token: String): Unit =
         guarded {
             Registry.state.pushToken = token
             Registry.controller.syncDeviceState()
-            TokenRefreshWorker.tokens.tryEmit(isInstallationId)
         }
 
     /**
@@ -293,13 +283,12 @@ public object Arsel {
      * Use [optOut] for a real opt-out.
      */
     @JvmStatic
-    public fun reset(): Unit = guarded { forgetPerson() }
-
-    private fun forgetPerson() {
-        Registry.state.clearForLogout()
-        Registry.inApp.clearAudience()
-        Registry.controller.syncDeviceState()
-    }
+    public fun reset(): Unit =
+        guarded {
+            Registry.state.clearForLogout()
+            Registry.inApp.clearAudience()
+            Registry.controller.syncDeviceState()
+        }
 
     /**
      * Durable, user-initiated opt-out. The backend will not resurrect this installation on a later
@@ -340,8 +329,7 @@ public object Arsel {
                 Registry.inApp.onSyncRequested()
                 return@runCatching true
             }
-            // Ours, with no message in it: the backend's weekly check that the app is still there. Claimed,
-            // or a host that shows whatever we leave would show it blank.
+            // Ours, with no message in it. Claimed, or a host that shows whatever we leave would show it blank.
             val msg = ArselPushMessage.fromData(data) ?: return@runCatching isArselData(data)
             val now = System.currentTimeMillis()
             // Atomic claim: two redeliveries can land on two binder threads at once.

@@ -1,7 +1,5 @@
 package sa.arsel.core.testing
 
-import android.content.Context
-import android.content.ContextWrapper
 import android.content.SharedPreferences
 import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
@@ -16,15 +14,6 @@ import java.util.concurrent.Executor
 /** Runs one real drain over [prefs], as WorkManager would once its wait is over. */
 internal fun drain(prefs: SharedPreferences): ListenableWorker.Result =
     runBlocking { PushSyncWorker(PrefsContext(prefs), workerParameters()).doWork() }
-
-internal class PrefsContext(private val prefs: SharedPreferences) : ContextWrapper(null) {
-    override fun getApplicationContext(): Context = this
-
-    override fun getSharedPreferences(
-        name: String?,
-        mode: Int,
-    ): SharedPreferences = prefs
-}
 
 /** WorkManager's test artifact needs a device or Robolectric, so the parameters are built by hand. */
 internal fun workerParameters(): WorkerParameters {

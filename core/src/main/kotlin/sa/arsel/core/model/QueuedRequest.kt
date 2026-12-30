@@ -36,14 +36,15 @@ internal data class QueuedRequest(
     val createdAtMs: Long,
     /** Written to `lastRegisteredHash` on success, so an unchanged device is never re-reported. */
     val commitHash: String? = null,
-    /**
-     * Opt-outs only: the anonymous id of who asked. An opt-out changes the contact the server has this
-     * device on. Null when an earlier version queued it.
-     */
-    val person: String? = null,
 ) {
     /** Whether a 401/403/404 means "this credential is dead" rather than "this route is wrong". */
     val requiresDeviceAuth: Boolean get() = authMode == AuthMode.DEVICE
+
+    /**
+     * A registration or an opt-out, which wait for as long as it takes: lost, the device would stay with
+     * the last person, or go on receiving pushes.
+     */
+    val mustArrive: Boolean get() = authMode == AuthMode.NONE || dedupeKey == DEDUPE_UNSUBSCRIBE
 
     fun toJson(): JSONObject =
         JSONObject()
@@ -54,9 +55,9 @@ internal data class QueuedRequest(
             .put(FIELD_AUTH_MODE, authMode.name)
             .put(FIELD_CREATED_AT, createdAtMs)
             .put(FIELD_COMMIT_HASH, commitHash ?: JSONObject.NULL)
-            .put(FIELD_PERSON, person ?: JSONObject.NULL)
 
     companion object {
+        const val DEDUPE_UNSUBSCRIBE = "unsubscribe"
         private const val FIELD_ID = "id"
         private const val FIELD_PATH = "path"
         private const val FIELD_BODY = "body"
@@ -67,7 +68,6 @@ internal data class QueuedRequest(
         private const val FIELD_REQUIRES_DEVICE_AUTH = "requiresDeviceAuth"
         private const val FIELD_CREATED_AT = "createdAtMs"
         private const val FIELD_COMMIT_HASH = "commitHash"
-        private const val FIELD_PERSON = "person"
 
         private fun readAuthMode(o: JSONObject): AuthMode {
             val named = if (o.isNull(FIELD_AUTH_MODE)) null else o.optString(FIELD_AUTH_MODE)
@@ -84,7 +84,6 @@ internal data class QueuedRequest(
                 authMode = readAuthMode(o),
                 createdAtMs = o.optLong(FIELD_CREATED_AT, 0L),
                 commitHash = if (o.isNull(FIELD_COMMIT_HASH)) null else o.getString(FIELD_COMMIT_HASH),
-                person = if (o.isNull(FIELD_PERSON)) null else o.getString(FIELD_PERSON),
             )
 
         fun listFromJson(json: String?): List<QueuedRequest> {

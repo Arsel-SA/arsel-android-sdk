@@ -16,6 +16,9 @@ internal open class FakeSharedPreferences : SharedPreferences {
     /** Synchronized, as the real one is: the app and the worker share a file from different threads. */
     private val values = Collections.synchronizedMap(linkedMapOf<String, Any?>())
 
+    /** Runs after every write, which is where a process may die. */
+    var onWrite: () -> Unit = {}
+
     override fun getAll(): MutableMap<String, *> = LinkedHashMap(values)
 
     override fun getString(
@@ -113,6 +116,7 @@ internal open class FakeSharedPreferences : SharedPreferences {
             pending.clear()
             removals.clear()
             clearAll = false
+            onWrite()
             return true
         }
 

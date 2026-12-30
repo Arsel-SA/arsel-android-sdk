@@ -23,12 +23,12 @@ internal object PushBodies {
      * `RegisterPushSubscriptionDto`.
      *
      * @param anonymousId the SDK's person-shaped id, which is what binds the subscription to the
-     *   contact its events already resolve to. Null leaves the device on the contact it has.
+     *   contact its events already resolve to.
      */
     fun register(
         installationId: String,
         deviceToken: String,
-        anonymousId: String?,
+        anonymousId: String,
         device: DeviceSnapshot,
     ): JSONObject {
         val body =

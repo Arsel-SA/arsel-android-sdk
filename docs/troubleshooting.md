@@ -59,7 +59,7 @@ Delivery is failing and events are being kept, which is intended. Read `lastResp
 | --- | --- | --- |
 | `401` | Bad or wrong-class key | Use the `pub_…` client key |
 | `403` | Origin rejected | Native apps send no `Origin`; a `403` here means a proxy is adding one |
-| `404` | The org's push channel isn't enabled yet | Tried again when the app is used, up to 7.5 minutes apart — nothing to do |
+| `404` | On a registration: the org's push channel isn't enabled yet, or the client key is wrong | Enable push, or fix the key. Tried again when the app is used, 5 to 7.5 minutes later at the earliest; `registerNow()` tries at once |
 | `429` | Rate limited | Kept and retried on a jittered backoff (5s, doubling, capped at 5 min), never before the `Retry-After` the server sent. Sustained `429`s mean the organization is over its event budget, so send fewer events rather than waiting it out |
 | `-1` | No response at all | Offline, DNS, TLS, or a corporate proxy |
 | `0` | Nothing has been sent yet | `initialize()` may not have run |
@@ -97,9 +97,9 @@ Work down this list:
 
 | Check | |
 | --- | --- |
-| `hasPushToken = false` | Firebase never handed one over. Check `google-services.json` matches your package name. With your own `FirebaseMessagingService`, check that it calls `Arsel.setPushToken` |
+| `hasPushToken = false` | Firebase never handed one over. Check `google-services.json` matches your package name |
 | `isRegistered = false` | Registration never confirmed. Check `lastResponseCode` |
-| `hasDeviceSecret = false` | The one-time secret was never captured, or was lost. The next successful registration gets a new one, under a new `installationId`; force it with `registerNow()` |
+| `hasDeviceSecret = false` | The one-time secret was never captured, was lost, or was refused by the server. The device registers again by itself, and gets a new `installationId` at most once an hour if needed |
 | `enablementStatus = DENIED` | Permission not granted, or notifications switched off for the app |
 | `channelImportance = 0` | The user blocked that channel. Delivered, never shown — **and you cannot raise it programmatically** |
 | App was force-stopped | An OS rule: nothing is delivered until the user launches the app again |

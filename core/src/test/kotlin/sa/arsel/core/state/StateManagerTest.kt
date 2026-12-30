@@ -216,11 +216,10 @@ class StateManagerTest {
         state.clearForLogout()
 
         // A registration from before the logout lands late: its hash must not pass for the logout's.
-        store.lastRegisteredHash = "hash"
-        assertFalse(store.confirmRebind(before))
+        store.confirmRegistration(before, hash = "hash")
         assertTrue(state.needsRegistration())
 
-        assertTrue(store.confirmRebind(state.anonymousId))
+        store.confirmRegistration(state.anonymousId, hash = "hash")
         assertFalse(state.needsRegistration())
     }
 
