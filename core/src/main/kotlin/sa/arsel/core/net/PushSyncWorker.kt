@@ -371,10 +371,10 @@ internal class PushSyncWorker(
         ) {
             if (body.isNullOrBlank()) return
             val json = runCatching { JSONObject(body) }.getOrNull() ?: return
-            // A secret comes with a new installation, which may know nothing of an opt-out made before.
+            // A device the server lost is a new one there, which knows nothing of an opt-out made before.
             val status = json.readString(FIELD_STATUS)
             val wasOptedOut = store.subscriptionStatus == ArselStore.STATUS_REVOKED && status != ArselStore.STATUS_REVOKED
-            if (wasOptedOut && json.readString(FIELD_DEVICE_SECRET) != null) store.addRequest(optOutAgain(store, path))
+            if (wasOptedOut) store.addRequest(optOutAgain(store, path))
             json.readString(FIELD_SUBSCRIPTION_ID)?.let { store.subscriptionId = it }
             status?.let { store.subscriptionStatus = it }
             json.readString(FIELD_DEVICE_SECRET)?.let {
