@@ -257,6 +257,8 @@ internal class PushSyncWorker(
         if (!store.startRenewal(System.currentTimeMillis())) return
         val id = UUID.randomUUID().toString()
         val body = JSONObject(registration.body).put(PushBodies.FIELD_INSTALLATION_ID, id)
+        // The weekly check names nobody, and a new installation needs its person.
+        if (!body.has(PushBodies.FIELD_ANONYMOUS_ID)) body.put(PushBodies.FIELD_ANONYMOUS_ID, store.anonymousId)
         store.unconfirmedRenewal = body.toString()
         sendRenewal(store, http, registration.path, body.toString(), log)
     }

@@ -82,6 +82,19 @@ class DeviceRecoveryTest {
     }
 
     @Test
+    fun `a new installation has its person when the weekly check asked for the registration`() {
+        backend.secrets[store.installationId] = "another"
+        Registry.controller.registerAgain()
+        settle()
+        store.deviceSecret = null
+        drain(prefs)
+
+        val (first, second) = backend.registrations().map { it.body }
+        assertFalse(first.has("anonymousId"))
+        assertEquals(store.anonymousId, second.getString("anonymousId"))
+    }
+
+    @Test
     fun `an installation the server deleted keeps its id`() {
         val id = store.installationId
         backend.secrets.clear()
