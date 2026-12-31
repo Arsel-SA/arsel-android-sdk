@@ -42,9 +42,9 @@ To upgrade, update the dependency. Then check the points above.
   already in that state are put right on the first start after the update.
 - **A device that lost its secret, or whose secret was refused, stayed cut off until a reinstall.** It
   registers again by itself, and becomes a new installation if needed, at most once an hour.
-- **Events waited behind a registration the server answered with a 404.** They now go out at their usual
-  pace, and the registration is tried again when the app is used. So does an opt-out, unless a `reset()` or
-  a change of person came before it and is not registered yet.
+- **Events and an opt-out waited behind a registration the server answered with a 404.** They now go out at
+  their usual pace, and the registration is tried again when the app is used. Only an opt-out made after a
+  `reset()` or a change of person still waits for that registration.
 - **Events waited while the server answered an opt-out with a 429 or a 5xx.** They now go out each time the
   opt-out is tried again.
 - **An opt-out that could not be sent for seven days, or while 200 other requests were waiting, was dropped.**
