@@ -36,8 +36,9 @@ No public function changed, so existing code builds as it is.
   one. This includes phones without Firebase and organizations with push switched off. Every device registers
   once more after this update. An app without push now sends device details: check your Data safety form
   against [Data safety](docs/data-safety.md).
-- **If your server links devices with `POST /v1/push/devices` and your app never calls `identify()`,** link
-  each device again after this update, and when it gets its first push token. Or call `identify()` in the app.
+- **If your server links devices with `POST /v1/push/devices` and your app never calls `identify()`,** send it
+  `getInstallationId()` on every start and link the device again each time: a later registration can undo the
+  link. Or call `identify()` in the app.
 
 To upgrade, update the dependency. Then check the points above.
 
