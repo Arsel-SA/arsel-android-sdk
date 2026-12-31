@@ -261,6 +261,54 @@ class DeviceRecoveryTest {
     }
 
     @Test
+    fun `after a logout the opt-out is sent again in the same run`() {
+        Arsel.optOut()
+        run()
+        backend.secrets.clear()
+        backend.optedOut.clear()
+
+        Arsel.reset()
+        settle()
+        drain(prefs)
+
+        assertTrue(store.installationId in backend.optedOut)
+    }
+
+    @Test
+    fun `an opt-out is sent again too when the answer to the registration was lost`() {
+        Arsel.optOut()
+        run()
+        backend.secrets.clear()
+        backend.optedOut.clear()
+        backend.losesAnswer = { it.path.endsWith("/push/subscriptions") }
+        Arsel.setPushToken("fcm-2")
+        run()
+
+        backend.losesAnswer = { false }
+        pass(2 * HOUR_MS)
+        Registry.controller.syncDeviceState()
+        run()
+
+        assertTrue(store.installationId in backend.optedOut)
+        assertEquals("REVOKED", store.subscriptionStatus)
+    }
+
+    @Test
+    fun `an opt-out stays in force on a phone the server lost`() {
+        Arsel.optOut()
+        run()
+        backend.secrets.clear()
+        backend.optedOut.clear()
+
+        Arsel.setPushToken("fcm-2")
+        run()
+
+        assertTrue(store.installationId in backend.optedOut)
+        assertEquals("REVOKED", store.subscriptionStatus)
+        assertTrue(store.getRequests().isEmpty())
+    }
+
+    @Test
     fun `an opted-out phone that becomes a new installation stays opted out`() {
         Arsel.optOut()
         run()
@@ -399,6 +447,150 @@ class DeviceRecoveryTest {
         assertFalse(store.rebindPending)
     }
 
+    @Test
+    fun `an opt-out made before the logout goes out without the refused registration`() {
+        backend.registrationIsRefused = true
+        store.addRequest(optOut())
+        Arsel.reset()
+        settle()
+
+        drain(prefs)
+
+        assertEquals(listOf("unsubscribe", "subscriptions"), sent())
+    }
+
+    @Test
+    fun `an opt-out does not wait for a refused registration of the same person`() {
+        backend.registrationIsRefused = true
+        store.lastRegisteredHash = null
+        Registry.controller.registerNow()
+        settle()
+        store.addRequest(optOut())
+
+        drain(prefs)
+
+        assertEquals(listOf("subscriptions", "unsubscribe"), sent())
+    }
+
+    /** `reset()` queues the registration on another thread, so an opt-out right after it can be first. */
+    @Test
+    fun `an opt-out made after the logout does not overtake it`() {
+        for (refused in listOf(false, true)) {
+            backend.registrationIsRefused = refused
+            backend.calls.clear()
+            store.clearIdentity()
+            store.addRequest(optOut())
+            Registry.controller.syncDeviceState()
+            settle()
+
+            drain(prefs)
+
+            assertEquals(if (refused) listOf("subscriptions") else listOf("subscriptions", "unsubscribe"), sent())
+        }
+    }
+
+    @Test
+    fun `an opt-out during the one-time repair does not wait for a refused registration`() {
+        store.externalId = "A"
+        prefs.edit().remove(ArselStore.KEY_IDENTITY_REPAIRED).commit()
+        assertTrue(store.repairIdentity())
+        backend.registrationIsRefused = true
+        Registry.controller.syncDeviceState()
+        settle()
+        store.addRequest(optOut())
+
+        drain(prefs)
+
+        assertEquals(1, backend.attempts("unsubscribe"))
+    }
+
+    @Test
+    fun `the opt-outs of two people each go out around the logout`() {
+        store.addRequest(optOut())
+        Arsel.reset()
+        settle()
+        store.addRequest(optOut())
+        store.addRequest(optOut())
+
+        drain(prefs)
+
+        assertEquals(listOf("unsubscribe", "subscriptions", "unsubscribe"), sent())
+        assertTrue(store.getRequests().isEmpty())
+    }
+
+    /** Without a secret the first one can only go once the device has moved, where the second one counts. */
+    @Test
+    fun `the opt-outs of two people do not both count for the second`() {
+        store.deviceSecret = null
+        store.addRequest(optOut())
+        Arsel.reset()
+        settle()
+        store.addRequest(optOut())
+
+        drain(prefs)
+
+        assertEquals(listOf("subscriptions", "subscriptions", "unsubscribe"), sent())
+        assertTrue(store.getRequests().isEmpty())
+    }
+
+    @Test
+    fun `events go past a repeated request that is refused for now`() {
+        for (code in listOf(429, 503)) {
+            val (_, asked) = loseTheNewInstallation()
+            backend.losesAnswer = { false }
+            backend.refuses = { if (it.path.endsWith("/push/subscriptions")) code else null }
+            Arsel.reset()
+            settle()
+            store.addRequest(engagement())
+            Arsel.track("after")
+            backend.calls.clear()
+
+            assertEquals("asked again later", ListenableWorker.Result.retry(), drain(prefs))
+
+            assertEquals(listOf("subscriptions", "send"), sent())
+            assertEquals(asked.toString(), backend.registrations().single().body.toString())
+            backend.refuses = { null }
+            pass(HOUR_MS)
+            run()
+            assertFalse(store.rebindPending)
+        }
+    }
+
+    @Test
+    fun `events go past an opt-out that is refused for now, the next person's registration does not`() {
+        for (code in listOf(429, 503)) {
+            backend.refuses = { if (it.path.endsWith("/unsubscribe")) code else null }
+            store.addRequest(optOut())
+            Arsel.reset()
+            settle()
+            Arsel.track("after")
+            backend.calls.clear()
+
+            assertEquals("asked again later", ListenableWorker.Result.retry(), drain(prefs))
+            assertEquals(listOf("unsubscribe", "send"), sent())
+
+            backend.refuses = { null }
+            pass(HOUR_MS)
+            backend.calls.clear()
+            drain(prefs)
+            assertEquals(listOf("unsubscribe", "subscriptions"), sent())
+        }
+    }
+
+    @Test
+    fun `the longest wait the server asked for counts`() {
+        backend.refuses = { if (it.path.endsWith("/unsubscribe")) 429 else 503 }
+        backend.retryAfterSeconds = { if (it.path.endsWith("/unsubscribe")) 3600 else 1 }
+        store.addRequest(optOut())
+        Arsel.track("after")
+
+        val before = System.currentTimeMillis()
+        drain(prefs)
+
+        assertEquals(listOf("unsubscribe", "send"), sent())
+        assertTrue(store.retryNotBeforeMs >= before + HOUR_MS)
+    }
+
     private fun sent() = backend.calls.map { it.path.substringAfterLast('/') }
 
     /** The drains WorkManager would run now. */
@@ -420,6 +612,13 @@ class DeviceRecoveryTest {
         val aged = store.getRequests().map { it.copy(createdAtMs = it.createdAtMs - ms) }
         prefs.edit().putString(ArselStore.KEY_QUEUE, QueuedRequest.listToJson(aged)).commit()
     }
+
+    private fun optOut() =
+        engagement().copy(
+            path = "/api/v1/orgs/pub_x/push/subscriptions/unsubscribe",
+            dedupeKey = QueuedRequest.DEDUPE_UNSUBSCRIBE,
+            person = store.anonymousId,
+        )
 
     private fun engagement() =
         QueuedRequest(

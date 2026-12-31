@@ -45,6 +45,7 @@ internal class PushSyncWorker(
         }
 
         val http = ApiClient(baseUrl, store.networkTimeoutMs, log)
+        store.queueIdentityAgain()
         val requests = store.getRequests()
         if (requests.isEmpty()) return Result.success()
 
@@ -55,12 +56,16 @@ internal class PushSyncWorker(
         var retryAfterMs: Long? = null
         // A registration is refused or waiting, and what the device sends after it keeps its place behind it.
         var registrationWaits = false
+        // A request that never expires is refused for now. Events do not depend on it, everything else does.
+        var onlyEvents = false
+        var optOutWaited = false
         var secretMissing = false
         var secretArrived = false
         var identityQueued = false
         var identityDropped = false
 
         for (req in requests) {
+            if (req.id in settled) continue
             if (DrainPolicy.isExpired(req.createdAtMs, startedAt) && !req.mustArrive) {
                 log.w("dropping request older than ${DrainPolicy.MAX_AGE_MS}ms: ${req.path}")
                 settled.add(req.id)
@@ -68,8 +73,14 @@ internal class PushSyncWorker(
                 continue
             }
             if (req.authMode == AuthMode.NONE && DrainPolicy.isGated(store.deviceNotBeforeMs, startedAt)) registrationWaits = true
-            val behindIt = req.authMode == AuthMode.NONE || (req.authMode == AuthMode.DEVICE && !store.oldRegistrationServes)
+            val behindIt =
+                req.authMode == AuthMode.NONE || (req.authMode == AuthMode.DEVICE && !store.oldRegistrationServes && !req.isOptOut)
             if (registrationWaits && behindIt) continue
+            if (onlyEvents && req.authMode != AuthMode.CLIENT_KEY) continue
+            if (req.isOptOut && isAheadOfItsPerson(store, req)) {
+                optOutWaited = true
+                continue
+            }
 
             val headers =
                 when (req.authMode) {
@@ -118,10 +129,14 @@ internal class PushSyncWorker(
                 ApiClient.Result.SUCCESS -> {
                     if (applyConfirmed(store, req, response.body, log)) identityQueued = true
                     settled.add(req.id)
+                    // The last person's too, if it is still here: it would count for this one again.
+                    if (req.isOptOut && !store.rebindPending) settled += store.getRequests().filter { it.isOptOut }.map { it.id }
                     if (store.isFromPerson(req)) releaseInApp(store)
                     if (req.authMode == AuthMode.NONE) {
                         if (store.usableSecret == null) renewInstallation(store, http, req, log)
                         if (store.usableSecret != null) secretArrived = true
+                        // One that [captureRegistration] queued.
+                        if (store.getRequests().any { it.isOptOut && it !in requests }) optOutWaited = true
                     }
                 }
                 ApiClient.Result.PERMANENT -> {
@@ -154,7 +169,11 @@ internal class PushSyncWorker(
                     retry = true
                     // Parsed all along; until now nothing read it, so a 429's Retry-After was
                     // discarded and WorkManager's fixed curve was all that happened.
-                    retryAfterMs = response.retryAfterMs
+                    retryAfterMs = listOfNotNull(retryAfterMs, response.retryAfterMs).maxOrNull()
+                    if ((unanswered != null || req.isOptOut) && response.code != ApiClient.CODE_NO_RESPONSE) {
+                        onlyEvents = true
+                        continue
+                    }
                     // Stop the drain outright: WorkManager's backoff carries the wait, and
                     // continuing would let a later request overtake this one — the queue's
                     // oldest-first ordering guarantee, shared with the web SDK.
@@ -171,8 +190,9 @@ internal class PushSyncWorker(
         if (!retry) {
             store.consecutiveDrainFailures = 0
             store.retryNotBeforeMs = 0
-            // What waited for a secret may be ahead of the registration that brought it.
-            return if (identityQueued || secretMissing && secretArrived) doWork() else Result.success()
+            // What waited for a registration may be ahead of it.
+            val released = secretMissing && secretArrived || optOutWaited && !store.rebindPending
+            return if (identityQueued || released) doWork() else Result.success()
         }
 
         val attempt = store.consecutiveDrainFailures + 1
@@ -205,6 +225,12 @@ internal class PushSyncWorker(
         store: ArselStore,
         req: QueuedRequest,
     ): Boolean = store.rebindPending && !store.isRepairing && req.path.endsWith("/in-app/events")
+
+    /** Made after a logout that is not confirmed yet: sent now, it would count for the person who left. */
+    private fun isAheadOfItsPerson(
+        store: ArselStore,
+        optOut: QueuedRequest,
+    ): Boolean = store.rebindPending && !store.isRepairing && optOut.person == store.anonymousId
 
     private fun releaseInApp(store: ArselStore) {
         if (store.releaseInApp(System.currentTimeMillis())) Registry.refreshInApp()
@@ -265,7 +291,7 @@ internal class PushSyncWorker(
             // Without a secret when the server had it already. The next recovery asks for another.
             val secret = runCatching { JSONObject(response.body.orEmpty()) }.getOrNull()?.readString(FIELD_DEVICE_SECRET)
             store.adoptInstallation(JSONObject(body).getString(PushBodies.FIELD_INSTALLATION_ID), secret)
-            captureRegistration(store, response.body, log)
+            captureRegistration(store, path, response.body, log)
             log.w("device secret was lost — registered as a new installation")
         } else if (response.result != ApiClient.Result.RETRYABLE) {
             store.unconfirmedRenewal = null
@@ -322,9 +348,10 @@ internal class PushSyncWorker(
             // carries a `status` field, spelling "accepted" — clobber the subscription status.
             if (req.authMode != AuthMode.NONE) {
                 req.commitHash?.let { store.lastRegisteredHash = it }
+                if (req.isOptOut) store.subscriptionStatus = ArselStore.STATUS_REVOKED
                 return false
             }
-            captureRegistration(store, body, log)
+            captureRegistration(store, req.path, body, log)
             val sent = runCatching { JSONObject(req.body).optString(PushBodies.FIELD_ANONYMOUS_ID) }.getOrNull()
             val wasPending = store.rebindPending
             val queued = store.confirmRegistration(sent, req.commitHash)
@@ -338,18 +365,36 @@ internal class PushSyncWorker(
          */
         private fun captureRegistration(
             store: ArselStore,
+            path: String,
             body: String?,
             log: ArselLog,
         ) {
             if (body.isNullOrBlank()) return
             val json = runCatching { JSONObject(body) }.getOrNull() ?: return
+            // A device the server lost is a new one there, which knows nothing of an opt-out made before.
+            val status = json.readString(FIELD_STATUS)
+            val wasOptedOut = store.subscriptionStatus == ArselStore.STATUS_REVOKED && status != ArselStore.STATUS_REVOKED
+            if (wasOptedOut) store.addRequest(optOutAgain(store, path))
             json.readString(FIELD_SUBSCRIPTION_ID)?.let { store.subscriptionId = it }
-            json.readString(FIELD_STATUS)?.let { store.subscriptionStatus = it }
+            status?.let { store.subscriptionStatus = it }
             json.readString(FIELD_DEVICE_SECRET)?.let {
                 store.deviceSecret = it
                 log.d("device secret stored")
             }
         }
+
+        private fun optOutAgain(
+            store: ArselStore,
+            registrationPath: String,
+        ) = QueuedRequest(
+            id = UUID.randomUUID().toString(),
+            path = "$registrationPath/unsubscribe",
+            body = PushBodies.unsubscribe(store.installationId).toString(),
+            dedupeKey = QueuedRequest.DEDUPE_UNSUBSCRIBE,
+            authMode = AuthMode.DEVICE,
+            createdAtMs = System.currentTimeMillis(),
+            person = store.anonymousId,
+        )
 
         /** `optString` renders a JSON null as the literal "null" on Android, so the check is required. */
         private fun JSONObject.readString(key: String): String? = if (isNull(key)) null else optString(key).takeIf { it.isNotBlank() }

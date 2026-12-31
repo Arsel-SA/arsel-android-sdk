@@ -33,6 +33,9 @@ internal class FakeBackend : AutoCloseable {
     /** Answers with this code instead, before doing anything. */
     @Volatile var refuses: (Call) -> Int? = { null }
 
+    /** The `Retry-After` it sends. */
+    @Volatile var retryAfterSeconds: (Call) -> Int? = { null }
+
     /** Does what it was asked, but the answer never arrives. */
     @Volatile var losesAnswer: (Call) -> Boolean = { false }
 
@@ -77,8 +80,9 @@ internal class FakeBackend : AutoCloseable {
         val refused = refuses(call)?.let { it to "{}" }
         val (code, body) = (refused ?: answer(call)).let { if (losesAnswer(call)) 500 to "{}" else it }
         val bytes = body.toByteArray()
+        val wait = retryAfterSeconds(call)?.let { "Retry-After: $it\r\n" }.orEmpty()
         socket.getOutputStream().write(
-            "HTTP/1.1 $code X\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray() + bytes,
+            "HTTP/1.1 $code X\r\n${wait}Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray() + bytes,
         )
     }
 

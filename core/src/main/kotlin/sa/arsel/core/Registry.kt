@@ -95,7 +95,7 @@ internal object Registry {
         installs =
             InstallTracker(store, events, { DeviceInfo.appVersion(appContext) }, BuildConfig.SDK_VERSION)
         // Before anything reads the anonymous id or the cached in-app messages.
-        runCatching { if (store.repairIdentity()) queue.scheduleDrain() }
+        runCatching { if (store.repairIdentity() || store.inAppNotBeforeMs == ArselStore.IAM_HELD) queue.scheduleDrain() }
             .onFailure { log.w("identity repair failed", it) }
         initialized = true
         watchForeground()

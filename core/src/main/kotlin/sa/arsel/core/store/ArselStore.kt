@@ -148,8 +148,9 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         getRequests().any { !DrainPolicy.isExpired(it.createdAtMs, System.currentTimeMillis()) && isFromPerson(it) }
 
     /**
-     * The event that carried the identity was dropped. False when the server has it, or another event
-     * brings it. Marked with a dedupe key, so the worker does not ask again when this one is dropped too.
+     * The event that carried the identity was dropped, or the app was killed before it was queued. False
+     * when the server has it, or another event brings it. Marked with a dedupe key, so the worker does
+     * not ask again when this one is dropped too.
      */
     fun queueIdentityAgain(): Boolean =
         synchronized(queueLock) {
@@ -494,7 +495,7 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         val existing = QueuedRequest.listFromJson(prefs.getString(KEY_QUEUE, null))
         val deduped =
             req.dedupeKey
-                ?.let { key -> existing.filterNot { it.dedupeKey == key } }
+                ?.let { key -> existing.filterNot { it.dedupeKey == key && it.person == req.person } }
                 ?: existing
         val droppable = deduped.filterNot { it.mustArrive }
         val trimmed = deduped - droppable.take((deduped.size - MAX_QUEUE + 1).coerceAtLeast(0)).toSet()
@@ -649,6 +650,9 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         const val EVENTS_PATH = "/v1/events/send"
 
         const val DEDUPE_IDENTIFY = "identify"
+
+        /** What the backend calls a device that will not be sent to. */
+        const val STATUS_REVOKED = "REVOKED"
 
         const val KEY_BASE_URL = "base_url"
         const val KEY_CLIENT_KEY = "client_key"
