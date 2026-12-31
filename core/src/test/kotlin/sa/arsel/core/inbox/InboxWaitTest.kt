@@ -57,7 +57,7 @@ class InboxWaitTest {
         store.clientKey = "pub_x"
         store.networkTimeoutMs = 5_000L
         store.deviceSecret = "good"
-        store.registeredPerson = store.anonymousId
+        store.confirmRegistration(store.anonymousId, null)
         backend.secrets[store.installationId] = "good"
         engine =
             InboxEngine(
@@ -137,7 +137,7 @@ class InboxWaitTest {
     @Test
     fun `a late refusal of the old secret leaves the new one alone`() {
         // Renewed a while ago, so another registration brings no secret within the hour.
-        store.adoptInstallation(store.installationId, "good", System.currentTimeMillis())
+        store.startRenewal(System.currentTimeMillis())
         backend.secrets.clear() // the server lost this phone
         val isFirst = AtomicBoolean(true)
         backend.onCall = {
@@ -181,11 +181,10 @@ class InboxWaitTest {
     @Test
     fun `a second refusal of the same secret asks for no second registration`() {
         backend.secrets.clear()
-        backend.onCall = { store.secretRefused = true } // as the queue does when it hears it first
+        backend.onCall = { store.markSecret(store.deviceSecret!!, refused = true) } // as the queue does when it hears it first
         now += HOUR
         refresh()
         assertEquals(0, registrationsAsked)
-        assertEquals(0, store.deviceRefusals)
     }
 
     // --- the server's wait and the one early try ---
@@ -341,8 +340,7 @@ class InboxWaitTest {
         engine.onPersonChanged()
         assertEquals(emptyList<String>(), shown())
         assertFalse("nothing of the last person stays", file.exists() && "title 1" in file.readText())
-        store.registeredPerson = store.anonymousId
-        store.confirmRebind(store.anonymousId)
+        store.confirmRegistration(store.anonymousId, null)
 
         answer(cardOf("2"))
         val calls = backend.calls.size

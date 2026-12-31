@@ -86,8 +86,8 @@ identifiers against existing contacts and may **merge** — rules in
 [Identity](identity.md#what-happens-on-a-merge), with ambiguous cases refused and logged rather than
 guessed at.
 
-Call `reset()` on logout. Without it, the next login can assert a second identity while the first is
-still stored.
+Call `reset()` on logout. Without it the device stays with the person who left until somebody logs in with
+another `externalId`. Another email or phone number alone is no change of person.
 
 ### Logout is not an opt-out
 

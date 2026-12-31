@@ -52,7 +52,7 @@ class InboxEngineTest {
         store.clientKey = "pub_x"
         store.networkTimeoutMs = TIMEOUT_MS
         store.deviceSecret = "good"
-        store.registeredPerson = store.anonymousId
+        store.confirmRegistration(store.anonymousId, null)
         backend.secrets[store.installationId] = "good"
         engine = started()
     }
@@ -446,7 +446,7 @@ class InboxEngineTest {
         refresh()
         assertEquals("not asked with a refused secret", 1, backend.calls.size)
         backend.secrets[store.installationId] = "good"
-        store.secretRefused = false
+        store.markSecret("good", refused = false)
         engine.onRegistered()
         waitFor { shown() == listOf("1") }
     }
@@ -540,8 +540,7 @@ class InboxEngineTest {
     }
 
     private fun registered() {
-        store.registeredPerson = store.anonymousId
-        store.confirmRebind(store.anonymousId)
+        store.confirmRegistration(store.anonymousId, null)
     }
 
     private fun refresh() = sync(InboxEngine.Reason.USER)

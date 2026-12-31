@@ -73,7 +73,8 @@ An action this version of the SDK does not know arrives as `ACTION_NONE`: do not
 When the app comes to the foreground and the list is older than the server allows, after a login, and
 when you call `refresh()`. Call `refresh()` when your inbox opens or the person pulls to refresh. Its
 callback says whether the server could be asked. Right after an install or a logout the phone registers
-first: the callback then says `false`, and the list reaches your listener a moment later.
+first, and after a login the list is asked for a few seconds after the server took the identity. Until then
+the callback says `false`, and the list reaches your listener by itself.
 
 When the server asks the SDK to wait, it waits, also after a restart or a logout. `refresh()` still asks
 during a wait, except after a `429`: it then asks once more, and not again before the wait is over. A try

@@ -2,10 +2,12 @@ package sa.arsel.core.store
 
 import android.content.Context
 import android.content.SharedPreferences
+import org.json.JSONObject
+import sa.arsel.core.internal.EventBodies
 import sa.arsel.core.log.LogLevel
 import sa.arsel.core.model.AuthMode
 import sa.arsel.core.model.QueuedRequest
-import sa.arsel.core.net.RetryPolicy
+import sa.arsel.core.net.DrainPolicy
 import java.util.UUID
 
 /**
@@ -99,19 +101,90 @@ internal class ArselStore(private val prefs: SharedPreferences) {
             prefs.edit().putBoolean(KEY_INSTALL_REPORTED, v).commit()
         }
 
-    /** True from logout until the server confirms this device moved to the new anonymous contact. */
+    /** True from a new anonymous id until the server confirms a registration that carries it. */
     val rebindPending: Boolean
         get() = prefs.getBoolean(KEY_REBIND_PENDING, false)
 
+    /** The anonymous id of the last registration that went through. Null when a version without the inbox sent it. */
+    val registeredPerson: String?
+        get() = prefs.getString(KEY_REGISTERED_PERSON, null)
+
+    /** The inbox is kept under the anonymous id, so nothing asks for it before this is true. */
+    val isPersonRegistered: Boolean
+        get() = !rebindPending && registeredPerson == anonymousId
+
+    /** The server does not have this device, or not as the person using it. */
+    val needsDevice: Boolean
+        get() = usableSecret == null || !isPersonRegistered
+
+    /** The server knows this device, but no push token of it: it gave none, or push was switched off. */
+    var registeredWithoutToken: Boolean
+        get() = prefs.getBoolean(KEY_REGISTERED_WITHOUT_TOKEN, false)
+        set(v) = prefs.edit().putBoolean(KEY_REGISTERED_WITHOUT_TOKEN, v).apply()
+
+    /** The pending id is for the same person, and the server refused it: the registration before it still serves. */
+    val oldRegistrationServes: Boolean
+        get() = isRepairing && deviceNotBeforeMs > 0
+
+    val isRepairing: Boolean
+        get() = prefs.getBoolean(KEY_REPAIRING, false)
+
     /**
-     * A registration carrying [sentAnonymousId] went through. False when there was nothing to
-     * confirm, or when another logout happened meanwhile and still has to be sent.
+     * A registration carrying [sentAnonymousId] went through. Unless the id changed again meanwhile, the
+     * stored identity has to follow it: true when this queued one, in the same write, because no event
+     * waiting to be sent brings it.
      */
-    fun confirmRebind(sentAnonymousId: String?): Boolean =
-        synchronized(anonymousLock) {
-            if (!rebindPending || sentAnonymousId != anonymousId) return@synchronized false
-            prefs.edit().remove(KEY_REBIND_PENDING).commit()
+    fun confirmRegistration(
+        sentAnonymousId: String?,
+        hash: String?,
+    ): Boolean =
+        synchronized(queueLock) {
+            synchronized(anonymousLock) {
+                val edit = prefs.edit()
+                if (hash != null) edit.putString(KEY_REG_HASH, hash)
+                if (!sentAnonymousId.isNullOrEmpty()) edit.putString(KEY_REGISTERED_PERSON, sentAnonymousId)
+                val id = anonymousId
+                val identify = if (sentAnonymousId == id) identifyRequest(id) else null
+                val owed = identify != null && !isPersonQueued()
+                if (sentAnonymousId == id && rebindPending) {
+                    edit.remove(KEY_REBIND_PENDING).remove(KEY_REPAIRING).remove(KEY_IAM_CATALOGUE)
+                }
+                if (identify != null) edit.putLong(KEY_IAM_NOT_BEFORE, IAM_HELD)
+                if (identify != null && owed) edit.putString(KEY_QUEUE, queueWith(identify))
+                edit.commit()
+                owed
+            }
         }
+
+    /** Whether [req] is an event of the person logged in now. */
+    fun isFromPerson(req: QueuedRequest): Boolean {
+        val identify = identifyRequest(anonymousId) ?: return false
+        return req.path == EVENTS_PATH && EventBodies.isSamePerson(JSONObject(req.body), JSONObject(identify.body))
+    }
+
+    fun isPersonQueued(): Boolean =
+        getRequests().any { !DrainPolicy.isExpired(it.createdAtMs, System.currentTimeMillis()) && isFromPerson(it) }
+
+    /**
+     * The event that carried the identity was dropped, or the app was killed before it was queued. False
+     * when the server has it, or another event brings it. Marked with a dedupe key, so the worker does not ask again when this one is dropped too.
+     */
+    fun queueIdentityAgain(): Boolean =
+        synchronized(queueLock) {
+            val identify = identifyRequest(anonymousId)?.copy(dedupeKey = DEDUPE_IDENTIFY)
+            if (identify == null || inAppNotBeforeMs != IAM_HELD || isPersonQueued()) return false
+            addRequest(identify)
+            true
+        }
+
+    /** The stored identity as an event, or null when nobody is logged in. */
+    private fun identifyRequest(anonymousId: String): QueuedRequest? {
+        if (externalId == null && identifiedEmail == null && identifiedPhone == null) return null
+        val now = System.currentTimeMillis()
+        val body =
+            EventBodies.event(EventBodies.EVENT_IDENTIFY, emptyMap(), anonymousId, externalId, identifiedEmail, identifiedPhone, now)
+        return QueuedRequest(UUID.randomUUID().toString(), EVENTS_PATH, body.toString(), null, AuthMode.CLIENT_KEY, now)
+    }
 
     // --- client-asserted identity (rides every event; see Arsel.identify) ---
 
@@ -145,50 +218,10 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         get() = prefs.getInt(KEY_DRAIN_FAILURES, 0)
         set(v) = prefs.edit().putInt(KEY_DRAIN_FAILURES, v).apply()
 
-    /** The device's own wait, apart from the queue's: see [sa.arsel.core.net.PushSyncWorker]. */
+    /** When a refused registration is tried again. Apart from the queue's wait, so events never sit it out. */
     var deviceNotBeforeMs: Long
         get() = prefs.getLong(KEY_DEVICE_NOT_BEFORE, 0L)
         set(v) = prefs.edit().putLong(KEY_DEVICE_NOT_BEFORE, v).apply()
-
-    /** Refusals since the server last took a request from this device. */
-    var deviceRefusals: Int
-        get() = prefs.getInt(KEY_DEVICE_REFUSALS, 0)
-        set(v) = prefs.edit().putInt(KEY_DEVICE_REFUSALS, v).apply()
-
-    /** The queued requests that wait until [deviceNotBeforeMs]. */
-    var refusedRequestIds: Set<String>
-        get() = prefs.getStringSet(KEY_REFUSED_REQUESTS, null).orEmpty().toSet()
-        set(v) = prefs.edit().putStringSet(KEY_REFUSED_REQUESTS, v).apply()
-
-    /** Only what the server refused waits: a newer request has not been tried yet. */
-    fun deviceRefused(vararg requestIds: String) {
-        deviceRefusals += 1
-        refusedRequestIds += requestIds
-        deviceNotBeforeMs = System.currentTimeMillis() + RetryPolicy.backoffMs(deviceRefusals, null)
-    }
-
-    /** The server took this device's secret. A registration it refuses for its token keeps its wait. */
-    fun deviceAccepted() {
-        if (getRequests().none { it.authMode == AuthMode.NONE && it.id in refusedRequestIds }) deviceRefusals = 0
-    }
-
-    /** The server knows this device, but no push token of it: it gave none, or push was switched off. */
-    var registeredWithoutToken: Boolean
-        get() = prefs.getBoolean(KEY_REGISTERED_WITHOUT_TOKEN, false)
-        set(v) = prefs.edit().putBoolean(KEY_REGISTERED_WITHOUT_TOKEN, v).apply()
-
-    /**
-     * The anonymous id of the last registration that went through. The server keeps the inbox under it, so
-     * no inbox call goes out before it is this person's. Null after an update from a version without the
-     * inbox, whose registration the server may have taken without one.
-     */
-    var registeredPerson: String?
-        get() = prefs.getString(KEY_REGISTERED_PERSON, null)
-        set(v) = prefs.edit().putString(KEY_REGISTERED_PERSON, v).apply()
-
-    /** The server does not have this device, or not as the person using it. */
-    val needsDevice: Boolean
-        get() = deviceSecret == null || secretRefused || rebindPending || registeredPerson != anonymousId
 
     // --- session bookkeeping (see SessionTracker) ---
 
@@ -218,6 +251,11 @@ internal class ArselStore(private val prefs: SharedPreferences) {
             prefs.edit().putString(KEY_IAM_CATALOGUE, v).apply()
         }
 
+    /** When the server last gave or confirmed [inAppCatalogue]. */
+    var inAppFetchedAtMs: Long
+        get() = prefs.getLong(KEY_IAM_FETCHED_AT, 0L)
+        set(v) = prefs.edit().putLong(KEY_IAM_FETCHED_AT, v).apply()
+
     /**
      * Per-message lifetime counters, as one JSON blob.
      *
@@ -231,6 +269,32 @@ internal class ArselStore(private val prefs: SharedPreferences) {
             prefs.edit().putString(KEY_IAM_STATE, v).apply()
         }
 
+    /** When in-app messages may be fetched, or [IAM_HELD] until the identity after a registration is sent. */
+    val inAppNotBeforeMs: Long
+        get() = prefs.getLong(KEY_IAM_NOT_BEFORE, 0L)
+
+    /** Somebody identified with something new. One write, so their messages are fetched once the server knows. */
+    fun addIdentity(
+        externalId: String?,
+        email: String?,
+        phoneNumber: String?,
+    ) {
+        val new =
+            listOf(KEY_EXTERNAL_ID to externalId, KEY_IDENTIFIED_EMAIL to email, KEY_IDENTIFIED_PHONE to phoneNumber)
+                .filter { (key, value) -> value != null && value != prefs.getString(key, null) }
+        if (new.isEmpty()) return
+        val edit = prefs.edit().putLong(KEY_IAM_NOT_BEFORE, IAM_HELD)
+        new.forEach { (key, value) -> edit.putString(key, value) }
+        edit.commit()
+    }
+
+    /** Lets the server take in the identity first. False when nothing was held. */
+    fun releaseInApp(nowMs: Long): Boolean =
+        synchronized(anonymousLock) {
+            if (inAppNotBeforeMs != IAM_HELD) return@synchronized false
+            prefs.edit().putLong(KEY_IAM_NOT_BEFORE, nowMs + IAM_SETTLE_MS).commit()
+        }
+
     /** `{ startedAt, counts }` — session-scoped display counts, so a cap survives process death. */
     var inAppSession: String?
         get() = prefs.getString(KEY_IAM_SESSION, null)
@@ -238,12 +302,68 @@ internal class ArselStore(private val prefs: SharedPreferences) {
             prefs.edit().putString(KEY_IAM_SESSION, v).apply()
         }
 
-    /** Returned by the backend exactly once, on first registration. Losing it is unrecoverable. */
+    /** Returned by the backend exactly once, on first registration. */
     var deviceSecret: String?
         get() = prefs.getString(KEY_DEVICE_SECRET, null)
         set(v) {
             prefs.edit()
                 .apply { if (v == null) remove(KEY_DEVICE_SECRET) else putString(KEY_DEVICE_SECRET, v) }
+                .remove(KEY_SECRET_REFUSED)
+                .commit()
+        }
+
+    /** The server refused the secret held here. It is kept until another one is in hand. */
+    val secretRefused: Boolean
+        get() = prefs.getBoolean(KEY_SECRET_REFUSED, false)
+
+    /** The secret to send with, or null while the device has to register for another one. */
+    val usableSecret: String?
+        get() = deviceSecret.takeUnless { secretRefused }
+
+    /** Records how the server took [secret]. False when the device holds another one by now. */
+    fun markSecret(
+        secret: String,
+        refused: Boolean,
+    ): Boolean =
+        synchronized(installationLock) {
+            if (deviceSecret != secret) return@synchronized false
+            if (secretRefused != refused) prefs.edit().putBoolean(KEY_SECRET_REFUSED, refused).commit()
+            true
+        }
+
+    /** Whether an unchanged device may register again for a secret. True at most once an hour. */
+    fun startRecovery(nowMs: Long): Boolean =
+        synchronized(installationLock) {
+            if (nowMs - prefs.getLong(KEY_RECOVERY_AT, 0L) in 0 until RECOVERY_INTERVAL_MS) return@synchronized false
+            prefs.edit().putLong(KEY_RECOVERY_AT, nowMs).commit()
+        }
+
+    /** Whether to come back as a new installation. True at most once an hour, and starts that hour. */
+    fun startRenewal(nowMs: Long): Boolean =
+        synchronized(installationLock) {
+            if (nowMs - prefs.getLong(KEY_RENEWED_AT, 0L) in 0 until RECOVERY_INTERVAL_MS) return@synchronized false
+            // The next recovery waits for this too, or it would register with no renewal to follow.
+            prefs.edit().putLong(KEY_RENEWED_AT, nowMs).putLong(KEY_RECOVERY_AT, nowMs).commit()
+        }
+
+    /** The request for a new installation, until it is answered: the server may have it already. */
+    var unconfirmedRenewal: String?
+        get() = prefs.getString(KEY_UNCONFIRMED_RENEWAL, null)
+        set(v) {
+            prefs.edit().putString(KEY_UNCONFIRMED_RENEWAL, v).commit()
+        }
+
+    /** The new installation, once the server has it. */
+    fun adoptInstallation(
+        id: String,
+        secret: String?,
+    ): Unit =
+        synchronized(installationLock) {
+            prefs.edit()
+                .putString(KEY_INSTALLATION_ID, id)
+                .putString(KEY_DEVICE_SECRET, secret)
+                .remove(KEY_SECRET_REFUSED)
+                .remove(KEY_UNCONFIRMED_RENEWAL)
                 .commit()
         }
 
@@ -384,27 +504,22 @@ internal class ArselStore(private val prefs: SharedPreferences) {
 
     fun addRequest(req: QueuedRequest) {
         synchronized(queueLock) {
-            val existing = QueuedRequest.listFromJson(prefs.getString(KEY_QUEUE, null))
-            // The same registration again keeps the wait of the one the server refused, and starts its
-            // seven days over: it must not run out while it is still wanted.
-            if (req.authMode == AuthMode.NONE && req.dedupeKey != null) {
-                val same = { it: QueuedRequest -> it.dedupeKey == req.dedupeKey && it.body == req.body && it.commitHash == req.commitHash }
-                if (existing.any(same)) {
-                    val renewed = existing.map { if (same(it)) it.copy(createdAtMs = req.createdAtMs) else it }
-                    prefs.edit().putString(KEY_QUEUE, QueuedRequest.listToJson(renewed)).commit()
-                    return
-                }
-            }
-            // The opt-out of somebody who logged out since is not replaced by the next one's.
-            val deduped =
-                req.dedupeKey
-                    ?.let { key -> existing.filterNot { it.dedupeKey == key && it.person == req.person } }
-                    ?: existing
-            // Never an opt-out: it can wait here for long, and lost it would leave the device subscribed.
-            val oldest = deduped.filter { it.dedupeKey != DEDUPE_UNSUBSCRIBE }.take(maxOf(deduped.size - MAX_QUEUE + 1, 0))
-            val trimmed = deduped - oldest.toSet()
-            prefs.edit().putString(KEY_QUEUE, QueuedRequest.listToJson(trimmed + req)).commit()
+            prefs.edit().putString(KEY_QUEUE, queueWith(req)).commit()
         }
+    }
+
+    private fun queueWith(req: QueuedRequest): String {
+        val existing = QueuedRequest.listFromJson(prefs.getString(KEY_QUEUE, null))
+        val deduped =
+            req.dedupeKey
+                ?.let { key -> existing.filterNot { it.dedupeKey == key && it.person == req.person } }
+                ?: existing
+        val droppable = deduped.filterNot { it.mustArrive }
+        val trimmed = deduped - droppable.take((deduped.size - MAX_QUEUE + 1).coerceAtLeast(0)).toSet()
+        // Ahead of the events of the person it is for, so that they bring the identity after it.
+        val behind = if (req.authMode == AuthMode.NONE) trimmed.indexOfFirst(::isFromPerson) else -1
+        val at = if (behind < 0) trimmed.size else behind
+        return QueuedRequest.listToJson(trimmed.take(at) + req + trimmed.drop(at))
     }
 
     fun getRequests(): List<QueuedRequest> =
@@ -434,10 +549,6 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         }
     }
 
-    /** The user asked for no more push: confirmed by the server, or still on its way there. */
-    val optedOut: Boolean
-        get() = subscriptionStatus == STATUS_REVOKED || getRequests().any { it.dedupeKey == DEDUPE_UNSUBSCRIBE }
-
     // --- lifecycle ---
 
     /**
@@ -445,45 +556,55 @@ internal class ArselStore(private val prefs: SharedPreferences) {
      *
      * Rotates the anonymous id in the same breath. Keeping it would attach the next user of this
      * handset to the previous user's events — the whole reason this identity is person-shaped and
-     * not the installation id.
+     * not the installation id. When somebody else logs in, they are stored in the same write.
      */
-    fun clearIdentity(): Unit =
+    fun clearIdentity(
+        nextExternalId: String? = null,
+        nextEmail: String? = null,
+        nextPhone: String? = null,
+    ): Unit =
         synchronized(anonymousLock) {
             prefs.edit()
-                .remove(KEY_REG_HASH)
-                .remove(KEY_EXTERNAL_ID)
-                .remove(KEY_IDENTIFIED_EMAIL)
-                .remove(KEY_IDENTIFIED_PHONE)
+                .putString(KEY_EXTERNAL_ID, nextExternalId)
+                .putString(KEY_IDENTIFIED_EMAIL, nextEmail)
+                .putString(KEY_IDENTIFIED_PHONE, nextPhone)
                 .remove(KEY_SESSION_STARTED_AT)
-                .remove(KEY_IAM_CATALOGUE)
-                .putString(KEY_ANONYMOUS_ID, UUID.randomUUID().toString())
-                .putBoolean(KEY_REBIND_PENDING, true)
+                .rotateAnonymousId(UUID.randomUUID().toString())
                 .commit()
         }
 
-    /** The server refused the secret held here. It is kept until another one is in hand. */
-    var secretRefused: Boolean
-        get() = prefs.getBoolean(KEY_SECRET_REFUSED, false)
-        set(v) = prefs.edit().putBoolean(KEY_SECRET_REFUSED, v).apply()
-
-    /** When [adoptInstallation] last ran, so a server that refuses everything cannot cause installations without end. */
-    val renewedAtMs: Long
-        get() = prefs.getLong(KEY_RENEWED_AT, 0L)
-
-    /** Come back as a new installation, once its secret is in hand. */
-    fun adoptInstallation(
-        id: String,
-        secret: String,
-        nowMs: Long,
-    ): Unit =
-        synchronized(installationLock) {
-            prefs.edit()
-                .putString(KEY_INSTALLATION_ID, id)
-                .putString(KEY_DEVICE_SECRET, secret)
-                .putLong(KEY_RENEWED_AT, nowMs)
-                .remove(KEY_SECRET_REFUSED)
-                .commit()
+    /**
+     * Once per installation, over state an earlier version wrote: somebody logged in gets a new anonymous
+     * id. What they have identified with and which messages they have seen stay.
+     *
+     * One write for all of it, the event with the new anonymous id included, so a crash neither repeats
+     * nor skips it. False when nobody was logged in, or it was done before.
+     */
+    fun repairIdentity(): Boolean =
+        synchronized(queueLock) {
+            synchronized(anonymousLock) {
+                if (prefs.getBoolean(KEY_IDENTITY_REPAIRED, false)) return false
+                val edit = prefs.edit().putBoolean(KEY_IDENTITY_REPAIRED, true)
+                val loggedIn = externalId != null
+                if (loggedIn) {
+                    val id = UUID.randomUUID().toString()
+                    edit.rotateAnonymousId(id).putBoolean(KEY_REPAIRING, true)
+                    identifyRequest(id)?.let { edit.putString(KEY_QUEUE, queueWith(it)) }
+                }
+                edit.commit()
+                loggedIn
+            }
         }
+
+    /** In one write, so a crash cannot leave the new id without the registration it needs. */
+    private fun SharedPreferences.Editor.rotateAnonymousId(id: String): SharedPreferences.Editor =
+        putString(KEY_ANONYMOUS_ID, id)
+            .putBoolean(KEY_REBIND_PENDING, true)
+            .remove(KEY_REG_HASH)
+            .remove(KEY_DEVICE_NOT_BEFORE)
+            .remove(KEY_REPAIRING)
+            .remove(KEY_IAM_NOT_BEFORE)
+            .remove(KEY_IAM_CATALOGUE)
 
     /** Full reset. Drops the installation identity and the queue; keeps the persisted config. */
     fun clearAll() {
@@ -493,6 +614,10 @@ internal class ArselStore(private val prefs: SharedPreferences) {
                     .remove(KEY_INSTALLATION_ID)
                     .remove(KEY_ANONYMOUS_ID)
                     .remove(KEY_REBIND_PENDING)
+                    .remove(KEY_REGISTERED_PERSON)
+                    .remove(KEY_REGISTERED_WITHOUT_TOKEN)
+                    .remove(KEY_REPAIRING)
+                    .remove(KEY_IAM_NOT_BEFORE)
                     .remove(KEY_EXTERNAL_ID)
                     .remove(KEY_IDENTIFIED_EMAIL)
                     .remove(KEY_IDENTIFIED_PHONE)
@@ -500,17 +625,16 @@ internal class ArselStore(private val prefs: SharedPreferences) {
                     .remove(KEY_SESSION_STARTED_AT)
                     .remove(KEY_RETRY_NOT_BEFORE)
                     .remove(KEY_DRAIN_FAILURES)
-                    .remove(KEY_DEVICE_NOT_BEFORE)
-                    .remove(KEY_DEVICE_REFUSALS)
-                    .remove(KEY_REFUSED_REQUESTS)
-                    .remove(KEY_REGISTERED_WITHOUT_TOKEN)
-                    .remove(KEY_REGISTERED_PERSON)
                     .remove(KEY_IAM_CATALOGUE)
+                    .remove(KEY_IAM_FETCHED_AT)
                     .remove(KEY_IAM_STATE)
                     .remove(KEY_IAM_SESSION)
                     .remove(KEY_DEVICE_SECRET)
                     .remove(KEY_SECRET_REFUSED)
+                    .remove(KEY_RECOVERY_AT)
                     .remove(KEY_RENEWED_AT)
+                    .remove(KEY_UNCONFIRMED_RENEWAL)
+                    .remove(KEY_DEVICE_NOT_BEFORE)
                     .remove(KEY_SUBSCRIPTION_ID)
                     .remove(KEY_SUBSCRIPTION_STATUS)
                     .remove(KEY_PUSH_TOKEN)
@@ -544,9 +668,10 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         /** The public ingest route. Org-free — the client key in the header carries the tenant. */
         const val EVENTS_PATH = "/v1/events/send"
 
+        const val DEDUPE_IDENTIFY = "identify"
+
         /** What the backend calls a device that will not be sent to. */
         const val STATUS_REVOKED = "REVOKED"
-        const val DEDUPE_UNSUBSCRIBE = "unsubscribe"
 
         const val KEY_BASE_URL = "base_url"
         const val KEY_CLIENT_KEY = "client_key"
@@ -554,6 +679,11 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         const val KEY_LOG_LEVEL = "log_level"
         const val KEY_INSTALLATION_ID = "installation_id"
         const val KEY_ANONYMOUS_ID = "anonymous_id"
+        const val KEY_REBIND_PENDING = "rebind_pending"
+        const val KEY_REGISTERED_PERSON = "registered_person"
+        const val KEY_REGISTERED_WITHOUT_TOKEN = "registered_without_token"
+        const val KEY_REPAIRING = "repairing"
+        const val KEY_IDENTITY_REPAIRED = "identity_repaired"
         const val KEY_EXTERNAL_ID = "external_id"
         const val KEY_IDENTIFIED_EMAIL = "identified_email"
         const val KEY_IDENTIFIED_PHONE = "identified_phone"
@@ -561,18 +691,17 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         const val KEY_SESSION_STARTED_AT = "session_started_at"
         const val KEY_RETRY_NOT_BEFORE = "retry_not_before"
         const val KEY_DRAIN_FAILURES = "drain_failures"
-        const val KEY_DEVICE_NOT_BEFORE = "device_not_before"
-        const val KEY_DEVICE_REFUSALS = "device_refusals"
-        const val KEY_REFUSED_REQUESTS = "refused_requests"
-        const val KEY_REGISTERED_WITHOUT_TOKEN = "registered_without_token"
-        const val KEY_REGISTERED_PERSON = "registered_person"
         const val KEY_IAM_CATALOGUE = "iam_catalogue"
+        const val KEY_IAM_FETCHED_AT = "iam_fetched_at"
         const val KEY_IAM_STATE = "iam_state"
+        const val KEY_IAM_NOT_BEFORE = "iam_not_before"
         const val KEY_IAM_SESSION = "iam_session"
         const val KEY_DEVICE_SECRET = "device_secret"
         const val KEY_SECRET_REFUSED = "secret_refused"
+        const val KEY_RECOVERY_AT = "recovery_at"
         const val KEY_RENEWED_AT = "renewed_at"
-        const val KEY_REBIND_PENDING = "rebind_pending"
+        const val KEY_UNCONFIRMED_RENEWAL = "unconfirmed_renewal"
+        const val KEY_DEVICE_NOT_BEFORE = "device_not_before"
         const val KEY_SUBSCRIPTION_ID = "subscription_id"
         const val KEY_SUBSCRIPTION_STATUS = "subscription_status"
         const val KEY_PUSH_TOKEN = "push_token"
@@ -585,6 +714,9 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         const val KEY_QUEUE = "request_queue"
         const val KEY_SEEN = "seen_messages"
         const val DEFAULT_TIMEOUT_MS = 15_000L
+        const val IAM_HELD = Long.MAX_VALUE
+        const val IAM_SETTLE_MS = 5_000L
+        const val RECOVERY_INTERVAL_MS = 60L * 60 * 1000
         const val MAX_QUEUE = 200
         const val MAX_SEEN = 200
 

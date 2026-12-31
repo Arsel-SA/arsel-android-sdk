@@ -9,9 +9,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 
 /**
- * The device routes over real HTTP, answering as the backend does: a secret only with the
- * registration that creates an installation, a bare 404 for a device it refuses, and a 404 that
- * names the path for a route it does not have.
+ * The routes the SDK calls, over real HTTP.
  */
 internal class FakeBackend : AutoCloseable {
     class Call(val path: String, val body: JSONObject, val secret: String?, val anonymousId: String?, val ifNoneMatch: String?)
@@ -21,13 +19,15 @@ internal class FakeBackend : AutoCloseable {
     val calls = CopyOnWriteArrayList<Call>()
     val secrets = ConcurrentHashMap<String, String>()
 
-    /** The installations that opted out of push. */
-    val optedOut: MutableSet<String> = ConcurrentHashMap.newKeySet()
-
     /** What `GET /in-app/bundle` answers. May block, to keep a request on the wire. */
     @Volatile var bundle: () -> String = { bundleOf() }
 
     @Volatile var registrationIsDown = false
+
+    @Volatile var eventsAreDown = false
+
+    /** No registration goes through, with a push token or without. */
+    @Volatile var registrationIsRefused = false
 
     /** The organization has push switched off: only a registration without a push token goes through. */
     @Volatile var pushIsOff = false
@@ -35,22 +35,28 @@ internal class FakeBackend : AutoCloseable {
     /** A server from before the inbox. */
     @Volatile var tokenIsRequired = false
 
-    /** No registration goes through: push is off, on a server from before the inbox. */
-    fun refuseRegistrations() {
-        pushIsOff = true
-        tokenIsRequired = true
-    }
-
     /** What the inbox routes answer a device they know. May block, to keep a request on the wire. */
     @Volatile var inbox: (Call) -> Answer = { Answer(200, inboxOf()) }
 
     @Volatile var actions: (Call) -> Answer = { Answer(200, "{}") }
 
-    /** Refuses every device and forgets it, so the next registration brings a secret it refuses too. */
+    /** Runs on each request, before it is answered. */
+    @Volatile var onCall: (Call) -> Unit = {}
+
+    /** Refuses every secret, also the ones it gives. */
     @Volatile var devicesAreRefused = false
 
-    /** Runs while a request is on the wire. */
-    @Volatile var onCall: (Call) -> Unit = {}
+    /** Answers with this code instead, before doing anything. */
+    @Volatile var refuses: (Call) -> Int? = { null }
+
+    /** The `Retry-After` it sends. */
+    @Volatile var retryAfterSeconds: (Call) -> Int? = { null }
+
+    /** Does what it was asked, but the answer never arrives. */
+    @Volatile var losesAnswer: (Call) -> Boolean = { false }
+
+    /** Installations that opted out. */
+    val optedOut: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     private val server = ServerSocket(0, BACKLOG, InetAddress.getByName("127.0.0.1"))
     val url = "http://127.0.0.1:${server.localPort}"
@@ -65,7 +71,7 @@ internal class FakeBackend : AutoCloseable {
     }
 
     /** Requests to the route that ends in [name], answered or refused. */
-    fun attempts(name: String) = calls.count { it.path.endsWith("/$name") }
+    fun attempts(name: String) = calls.count { it.path.substringBefore('?').endsWith("/$name") }
 
     fun registrations() = calls.filter { it.path.endsWith("/push/subscriptions") }
 
@@ -97,63 +103,56 @@ internal class FakeBackend : AutoCloseable {
             )
         calls += call
         onCall(call)
-        val answer = answer(call)
-        val bytes = answer.body.toByteArray()
-        val retryAfter = answer.retryAfterSeconds?.let { "Retry-After: $it\r\n" }.orEmpty()
+        val fromInbox = if (call.path.contains("/app-inbox/")) answerInbox(call) else null
+        val refused = refuses(call)?.let { it to "{}" }
+        val (code, body) =
+            (refused ?: fromInbox?.let { it.code to it.body } ?: answer(call)).let { if (losesAnswer(call)) 500 to "{}" else it }
+        val bytes = body.toByteArray()
+        val wait = (retryAfterSeconds(call) ?: fromInbox?.retryAfterSeconds)?.let { "Retry-After: $it\r\n" }.orEmpty()
         socket.getOutputStream().write(
-            "HTTP/1.1 ${answer.code} X\r\n${retryAfter}Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray() + bytes,
+            "HTTP/1.1 $code X\r\n${wait}Content-Length: ${bytes.size}\r\nConnection: close\r\n\r\n".toByteArray() + bytes,
         )
-    }
-
-    private fun answer(call: Call): Answer {
-        if (call.path.contains("/app-inbox/")) return answerInbox(call)
-        val (code, body) = answerDevice(call)
-        return Answer(code, body)
     }
 
     private fun answerInbox(call: Call): Answer {
         val id = call.body.optString("installationId").ifEmpty { call.path.substringAfter("installationId=").substringBefore('&') }
         return when {
-            devicesAreRefused || call.secret == null || call.secret != secrets[id] -> {
-                if (devicesAreRefused) secrets.remove(id)
+            devicesAreRefused || call.secret == null || call.secret != secrets[id] ->
                 Answer(404, """{"code":"device_not_found","message":"Device not found"}""")
-            }
             call.path.endsWith("/actions") -> actions(call)
             else -> inbox(call)
         }
     }
 
-    private fun answerDevice(call: Call): Pair<Int, String> {
-        val id = call.body.optString("installationId")
-        val isRegistration = call.path.endsWith("/push/subscriptions")
-        val hasToken = call.body.has("deviceToken")
+    private fun answer(call: Call): Pair<Int, String> {
+        val id = call.body.optString("installationId").ifEmpty { call.path.substringAfter("installationId=", "") }
+        val known = !devicesAreRefused && call.secret != null && call.secret == secrets[id]
         return when {
-            call.path.contains("/in-app/bundle") -> 200 to bundle()
+            call.path.contains("/in-app/bundle") && known -> 200 to bundle()
+            call.path == "/v1/events/send" && eventsAreDown -> 500 to "{}"
             call.path == "/v1/events/send" -> 202 to "{}"
-            isRegistration && registrationIsDown -> 500 to "{}"
-            // An older server looks at push first, so it answers this without a token too.
-            isRegistration && pushIsOff && (hasToken || tokenIsRequired) ->
-                404 to """{"statusCode":404,"message":"Not Found"}"""
-            isRegistration && tokenIsRequired && !hasToken -> 400 to "{}"
-            isRegistration -> {
+            call.path.endsWith("/push/subscriptions") && registrationIsDown -> 500 to "{}"
+            call.path.endsWith("/push/subscriptions") &&
+                // An older server looks at push first, so it answers this without a token too.
+                (registrationIsRefused || pushIsOff && (tokenIsRequired || call.body.has("deviceToken"))) -> NOT_FOUND
+            call.path.endsWith("/push/subscriptions") && tokenIsRequired && !call.body.has("deviceToken") -> 400 to "{}"
+            call.path.endsWith("/push/subscriptions") -> {
                 val minted = if (secrets.containsKey(id)) "" else ""","deviceSecret":"secret-of-$id""""
-                secrets.putIfAbsent(id, "secret-of-$id")
+                if (secrets.putIfAbsent(id, "secret-of-$id") == null && optedOut.isNotEmpty()) optedOut += id
                 200 to """{"subscriptionId":"s","status":"${if (id in optedOut) "REVOKED" else "ACTIVE"}"$minted}"""
             }
-            call.path.contains("/push/") || call.path.contains("/in-app/") ->
-                if (!devicesAreRefused && call.secret != null && call.secret == secrets[id]) {
-                    if (call.path.endsWith("/unsubscribe")) optedOut += id
-                    200 to "{}"
-                } else {
-                    if (devicesAreRefused) secrets.remove(id)
-                    404 to """{"statusCode":404,"message":"Not Found"}"""
-                }
+            call.path.endsWith("/push/engagements") || call.path.contains("/subscriptions/") || call.path.contains("/in-app/") -> {
+                if (devicesAreRefused) secrets.remove(id)
+                if (known && call.path.endsWith("/unsubscribe")) optedOut += id
+                if (known) 200 to "{}" else NOT_FOUND
+            }
             else -> 404 to """{"statusCode":404,"message":"Cannot POST ${call.path}"}"""
         }
     }
 
     companion object {
         private const val BACKLOG = 50
+        private val NOT_FOUND = 404 to """{"statusCode":404,"message":"Not Found"}"""
 
         /** [cards]: each a JSON object as the server sends it, see [cardOf]. */
         fun inboxOf(

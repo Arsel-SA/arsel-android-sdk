@@ -2,11 +2,9 @@ package sa.arsel.core.testing
 
 import android.annotation.SuppressLint
 import androidx.work.CoroutineWorker
-import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
 import androidx.work.Operation
-import androidx.work.PeriodicWorkRequest
 import androidx.work.impl.WorkManagerImpl
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.ConcurrentHashMap
@@ -40,12 +38,6 @@ internal class FakeWorkManager private constructor() : WorkManagerImpl(null!!, n
         }
         return operation()
     }
-
-    override fun enqueueUniquePeriodicWork(
-        name: String,
-        policy: ExistingPeriodicWorkPolicy,
-        work: PeriodicWorkRequest,
-    ): Operation = operation()
 
     private fun operation() =
         java.lang.reflect.Proxy.newProxyInstance(javaClass.classLoader, arrayOf(Operation::class.java)) { _, _, _ -> null } as Operation

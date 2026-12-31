@@ -29,6 +29,7 @@ class InAppFetchTest {
         store.baseUrl = backend.url
         store.clientKey = "pub_x"
         store.deviceSecret = "secret"
+        backend.secrets[store.installationId] = "secret"
         controller = InAppController("pub_x", store, {}, CoroutineScope(Dispatchers.IO), ArselLog(LogLevel.NONE))
     }
 
@@ -71,7 +72,7 @@ class InAppFetchTest {
         assertTrue(onTheWire.await(TIMEOUT_SECONDS, TimeUnit.SECONDS))
 
         logout()
-        store.confirmRebind(store.anonymousId)
+        store.confirmRegistration(store.anonymousId, hash = null)
         backend.bundle = { bundleOf("for-b") }
         controller.refresh(force = true) // turned away: the first one is still out
         answer.countDown()
@@ -90,11 +91,40 @@ class InAppFetchTest {
         assertTrue(backend.calls.isEmpty())
 
         backend.bundle = { bundleOf("for-b") }
-        store.confirmRebind(store.anonymousId)
+        store.confirmRegistration(store.anonymousId, hash = null)
         controller.refresh(force = true)
         waitFor("the new person's catalogue") { store.inAppCatalogue != null }
         assertEquals("for-b", shown())
     }
+
+    @Test
+    fun `a fetch sits out what is left of the wait for the identity`() {
+        store.externalId = "A"
+        store.confirmRegistration(store.anonymousId, hash = null)
+        store.releaseInApp(System.currentTimeMillis() - ArselStore.IAM_SETTLE_MS + LEFT_MS)
+        val asked = System.currentTimeMillis()
+
+        controller.refresh()
+
+        waitFor("the fetch") { backend.calls.isNotEmpty() }
+        assertTrue(System.currentTimeMillis() - asked >= LEFT_MS - 50)
+    }
+
+    @Test
+    fun `a restart does not make the cached messages younger`() {
+        val start = System.currentTimeMillis()
+        controller.refresh()
+        waitFor("the catalogue") { store.inAppCatalogue != null }
+
+        startAt(start + 800_000)
+        Thread.sleep(SETTLE_MS)
+        assertEquals(1, backend.calls.size)
+        startAt(start + 1_000_000)
+        waitFor("another fetch") { backend.calls.size == 2 }
+    }
+
+    private fun startAt(nowMs: Long) =
+        InAppController("pub_x", store, {}, CoroutineScope(Dispatchers.IO), ArselLog(LogLevel.NONE), clock = { nowMs }).start()
 
     private fun logout() {
         store.clearIdentity()
@@ -117,6 +147,7 @@ class InAppFetchTest {
     private companion object {
         const val LONG = 20_000
         const val TIMEOUT_SECONDS = 5L
+        const val LEFT_MS = 600L
         const val SETTLE_MS = 200L
         const val POLLS = 250
         const val POLL_MS = 20L

@@ -80,22 +80,16 @@ class StateManagerTest {
     // --- "is this worth reporting?" ------------------------------------------
 
     @Test
-    fun `a device registered without a token registers again with its first one`() {
+    fun `nothing is considered reported before a token exists`() {
         state.pushToken = null
-        state.deviceSecret = "dsk_secret"
         store.lastRegisteredHash = state.currentDeviceHash(DEVICE)
-        store.registeredWithoutToken = true
-        store.registeredPerson = store.anonymousId
-        assertTrue(state.hasReportedCurrentState(DEVICE))
-        assertFalse(state.needsRegistration())
 
-        state.pushToken = DEVICE_TOKEN
-
-        assertTrue(state.needsRegistration())
+        assertFalse(state.hasReportedCurrentState(DEVICE))
     }
 
     @Test
     fun `an unchanged device is not re-reported`() {
+        store.confirmRegistration(store.anonymousId, null)
         store.lastRegisteredHash = state.currentDeviceHash(DEVICE)
 
         assertTrue(state.hasReportedCurrentState(DEVICE))
@@ -197,9 +191,9 @@ class StateManagerTest {
 
     @Test
     fun `a registered device reports changes through state`() {
+        store.confirmRegistration(store.anonymousId, null)
         state.deviceSecret = "dsk_secret"
         store.lastRegisteredHash = state.currentDeviceHash(DEVICE)
-        store.registeredPerson = store.anonymousId
 
         assertFalse(state.needsRegistration())
     }
@@ -224,12 +218,10 @@ class StateManagerTest {
         state.clearForLogout()
 
         // A registration from before the logout lands late: its hash must not pass for the logout's.
-        store.lastRegisteredHash = "hash"
-        assertFalse(store.confirmRebind(before))
+        store.confirmRegistration(before, hash = "hash")
         assertTrue(state.needsRegistration())
 
-        store.registeredPerson = state.anonymousId
-        assertTrue(store.confirmRebind(state.anonymousId))
+        store.confirmRegistration(state.anonymousId, hash = "hash")
         assertFalse(state.needsRegistration())
     }
 

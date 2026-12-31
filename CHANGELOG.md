@@ -10,81 +10,67 @@ version: additive changes ship as minor releases, and anything breaking waits fo
 
 ## [Unreleased]
 
-### Breaking changes
+### Behaviour changes
 
-Existing code builds as it is: the only function that changed is `setPushToken`, which has a new optional
-parameter. These change what a call does. The backend stays compatible with every released SDK version, so
-nobody has to update.
+No public function changed, so existing code builds as it is.
 
-- **`identify()` with a different `externalId` now does a `reset()` first,** which gives a new anonymous ID
-  and drops the stored email and phone number.
-  It also ends the open session, so the next return to the app starts a new one and can trigger "app
-  open" messages.
-  *What to do:* pass the email and phone number again if they still apply, and do not keep the anonymous
-  ID across logins.
-- **An in-app message on screen closes when the person changes.** No dismissal is reported for it.
-  *What to do:* nothing, unless you call `reset()` or `identify()` while a message you need is open.
-- **After a logout, in-app messages wait until the server confirms it.** Without a connection none show.
-  *What to do:* nothing, unless your app expects a message right after `reset()`. Do not rely on that.
-- **The installation ID can change,** when the device lost its device secret and registers again.
-  *What to do:* read it from the SDK when you need it instead of storing it for good.
-- **`handlePushData()` also answers `true` for an Arsel push without a message.** It used to answer `false`
-  for the backend's silent check.
-  *What to do:* return when it answers `true`, and do not take it as a sign that a notification was shown.
-- **Android starts your app's process about once a week for the push token check.**
-  *What to do:* keep `Application.onCreate` free of work that expects a user, and call `Arsel.initialize`
-  there.
-- **A device registers without a push token.** Before, a phone without Firebase, or in an organization with
-  push switched off, never registered, so it got no in-app messages. It now registers for the inbox
-  and in-app messages, and again when a token comes: usually one registration with `push-fcm`, and two on
-  the first start of an app that hands over the token itself. After the update every device registers once more.
-  *What to do:* an app without push now sends device details too. Check the Data safety form in Google Play
+- **`identify()` with a different `externalId` does a `reset()` first.** The anonymous id changes and the
+  stored email and phone number are dropped. Pass them again if they still apply. The open session ends
+  without an `arsel.session_end`.
+- **`reset()` and a change of person close an in-app message on screen,** without reporting a dismissal.
+- **`arsel.identify` is sent more often:** once after this update for somebody logged in with an
+  `externalId`, and after every registration of somebody logged in that no other event of theirs
+  follows. Check automations that start on it.
+- **The anonymous id changes once after this update for somebody logged in with an `externalId`.** What they
+  identified with and which in-app messages they have seen stay. Do not keep the anonymous id yourself.
+- **After `reset()`, a change of person or that one-time change, in-app messages wait until the device is
+  registered again.** None show while it is offline.
+- **In-app messages are fetched a few seconds after the server took the identity:** after a registration,
+  and after `identify()` with something new. Until then, and while the server refuses events, those already
+  on the device show. An "app open" message can miss the first start after the update.
+- **The installation id can change** when the device lost its secret. If you store it, read it with
+  `getInstallationId()` and send it to your server again on every start.
+- **`handlePushData()` also answers `true` for an Arsel push without a message.** Do not take `true` as a
+  sign that a notification was shown.
+- **A device registers without a push token too,** for the inbox and in-app messages, and again when it gets
+  one. This includes phones without Firebase and organizations with push switched off. Every device registers
+  once more after this update. An app without push now sends device details: check your Data safety form
   against [Data safety](docs/data-safety.md).
-- **A device your server linked can move to an anonymous contact.** This affects you if your server links
-  devices with `POST /v1/push/devices` and the app never calls `identify()`. The registration after the update
-  names the anonymous ID, so the device moves once, and again when a phone without a push token gets its first.
-  *What to do:* call `identify()` in the app, or link the device again after the update.
+- **If your server links devices with `POST /v1/push/devices` and your app never calls `identify()`,** link
+  each device again after this update, and when it gets its first push token. Or call `identify()` in the app.
+
+To upgrade, update the dependency. Then check the points above.
 
 ### Added
 
-- **App inbox.** `Arsel.inbox` holds the messages saved for the person using the phone, with an unread
-  count and functions to mark them viewed, read or clicked, to delete them, to refresh and to listen for
-  changes. Your app draws the screen. It works offline and without push. See [App inbox](docs/inbox.md).
-- **The push token is checked about once a week, even if nobody opens the app.** Google can drop
-  the registration of a live phone, and the phone finds out only when it asks. A small WorkManager
-  job now asks, and reports a token that changed. It opens no session, fetches no in-app messages,
-  shows nothing, and does not run in an app without Firebase or after an opt-out.
-- **Firebase installation IDs are accepted as the push address.** An app that switches on
-  `firebase_messaging_installation_id_enabled` (Firebase Messaging 25.1.0 and later) gets no token any
-  more, so its devices had no push address. An app with its own messaging service passes the ID to
-  `setPushToken(id, isInstallationId = true)`. Leave the setting off until sending to such an ID has been
-  tested with Arsel. Older Firebase versions work as before.
+- **App inbox.** `Arsel.inbox` holds the messages saved for the person using the phone, with an unread count
+  and functions to mark them viewed, read or clicked, to delete them, to refresh and to listen for changes.
+  Your app draws the screen. It works offline and without push. See [App inbox](docs/inbox.md).
 
 ### Fixed
 
-- **Large in-app answers were cut off.** Only the first 4096 characters were read, so a device with
-  a few messages, or one long one, showed none.
-- **An event could be lost while the queue was being sent.** An event tracked at the moment the
-  background sync removed delivered requests could be overwritten.
-- **After a logout, the last person's in-app messages could still appear.** `reset()` now removes
-  them from the device. Events tracked until the server confirms are kept and sent as usual.
-- **`identify()` with another `externalId` left the device on the previous person's contact.** The
-  first login of an anonymous user still keeps the anonymous id, so their history merges as before.
-- **A device that lost its device secret could never report again until a reinstall.** It now comes
-  back with its push token. An opt-out stays in force, also when the server no longer knows the device.
-  A route the server does not have no longer costs the device its secret either.
-- **An opt-out made offline was lost when the next person opted out too.** The second one replaced it. Both
-  now go out, each for the person who made it.
-- **Events waited while the organization had push switched off.** The server then refuses the device's
-  registration, and everything behind it in the queue stayed there until it was dropped after seven
-  days. Events and an opt-out now go out regardless, at their usual pace. Only an opt-out made after a
-  logout waits until the server has taken the logout, or it would unsubscribe the person who left. The
-  registration is tried again when the app is used, after a wait of its own of up to 7.5 minutes.
-- **An opt-out made offline was dropped after seven days.** It now stays queued until it is delivered.
-  While it cannot be sent, it delays nothing else and does not wake the app.
-- **`handlePushData()` answered `false` for an Arsel push without a message.** The backend's weekly
-  silent check carries only `arsel_v`, so an app with its own `FirebaseMessagingService` could show it
-  as a blank notification. Nothing is shown for it, no delivery is reported and no session starts.
+- **`identify()` with another `externalId` left the device registered for the previous person.** Devices
+  already in that state are put right on the first start after the update.
+- **A device that lost its secret, or whose secret was refused, stayed cut off until a reinstall.** It
+  registers again by itself, and becomes a new installation if needed, at most once an hour.
+- **Events and an opt-out waited behind a registration the server answered with a 404.** They now go out at
+  their usual pace, and the registration is tried again when the app is used. Only an opt-out made after a
+  `reset()` or a change of person still waits for that registration.
+- **An opt-out was lost when the server no longer knew the device.** It is sent again after the device
+  registered.
+- **Events waited while the server answered an opt-out with a 429 or a 5xx.** They now go out each time the
+  opt-out is tried again.
+- **An opt-out that could not be sent for seven days, or while 200 other requests were waiting, was dropped.**
+  It now stays queued.
+- **Two opt-outs around a logout made offline became one,** and an opt-out called right after `reset()` could
+  be sent ahead of the logout. Both are kept now, and sent in their order.
+- **In-app answers over 4096 characters were cut off,** so none of their messages showed.
+- **An event tracked while the queue was being cleaned up could be lost.**
+- **Messages fetched before a logout could still appear after it.**
+- **Somebody who logged in could go on seeing the in-app messages for nobody,** for up to an hour, and
+  longer when the app was restarted.
+- **`diagnostics()` counted a secret the server had refused.** `hasDeviceSecret` and `isRegistered` are now
+  false until the device has another one.
 
 ## [1.3.3] — 2026-11-22
 

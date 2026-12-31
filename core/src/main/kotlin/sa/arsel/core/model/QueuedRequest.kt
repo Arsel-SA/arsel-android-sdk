@@ -36,14 +36,19 @@ internal data class QueuedRequest(
     val createdAtMs: Long,
     /** Written to `lastRegisteredHash` on success, so an unchanged device is never re-reported. */
     val commitHash: String? = null,
-    /**
-     * Opt-outs only: the anonymous id of who asked. An opt-out changes the contact the server has this
-     * device on. Null when an earlier version queued it.
-     */
+    /** Opt-outs only: the anonymous id of who asked. Null when an earlier version queued it. */
     val person: String? = null,
 ) {
     /** Whether a 401/403/404 means "this credential is dead" rather than "this route is wrong". */
     val requiresDeviceAuth: Boolean get() = authMode == AuthMode.DEVICE
+
+    /**
+     * A registration or an opt-out, which wait for as long as it takes: lost, the device would stay with
+     * the last person, or go on receiving pushes.
+     */
+    val mustArrive: Boolean get() = authMode == AuthMode.NONE || isOptOut
+
+    val isOptOut: Boolean get() = dedupeKey == DEDUPE_UNSUBSCRIBE
 
     fun toJson(): JSONObject =
         JSONObject()
@@ -57,6 +62,7 @@ internal data class QueuedRequest(
             .put(FIELD_PERSON, person ?: JSONObject.NULL)
 
     companion object {
+        const val DEDUPE_UNSUBSCRIBE = "unsubscribe"
         private const val FIELD_ID = "id"
         private const val FIELD_PATH = "path"
         private const val FIELD_BODY = "body"

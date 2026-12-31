@@ -92,7 +92,7 @@ internal object Registry {
             PushController(appContext, cfg, state, queue, scope, log) {
                 Arsel.fcmBridge?.requestCurrentToken() != null
             }
-        inApp = InAppController(cfg.clientKey, store, queue::enqueue, scope, log)
+        inApp = InAppController(cfg.clientKey, store, queue::enqueue, scope, log, onSecretRefused = { controller.syncDeviceState() })
         // The observer is passed into the constructor rather than attached later: Registry.init
         // fires the cold-start session below, BEFORE Arsel.initialize returns, so anything wired
         // from outside would miss the first arsel.session_start of every cold start.
@@ -100,6 +100,9 @@ internal object Registry {
         sessions = SessionTracker(store, events)
         installs =
             InstallTracker(store, events, { DeviceInfo.appVersion(appContext) }, BuildConfig.SDK_VERSION)
+        // Before anything reads the anonymous id or the cached in-app messages.
+        runCatching { if (store.repairIdentity() || store.inAppNotBeforeMs == ArselStore.IAM_HELD) queue.scheduleDrain() }
+            .onFailure { log.w("identity repair failed", it) }
         val mainThread = Handler(Looper.getMainLooper())
         inbox =
             InboxEngine(
@@ -130,6 +133,13 @@ internal object Registry {
         }
         runCatching { inApp.start(refresh = visible) }
             .onFailure { log.w("in-app start failed", it) }
+    }
+
+    /** Messages waited for this. A process nobody is looking at leaves the fetch to the first foreground. */
+    fun refreshMessages() {
+        if (!initialized || inAppFetchDeferred) return
+        inApp.refresh(force = true)
+        inbox.sync(InboxEngine.Reason.CHANGED)
     }
 
     private fun isProcessInForeground(): Boolean =

@@ -170,9 +170,8 @@ internal class ApiClient(
             }
 
         /**
-         * Whether a refusal is about this device and not about the route. The backend answers a bare
-         * "Not Found" for the first, with a code of its own on the inbox routes, and names the path
-         * ("Cannot POST …") for the second.
+         * A bare "Not Found" is about the device, and so is the code the inbox routes give. A route that does
+         * not exist names its path instead.
          */
         fun isUnknownDevice(response: Response): Boolean {
             val body = runCatching { JSONObject(response.body.orEmpty()) }.getOrNull()
@@ -222,7 +221,7 @@ internal class ApiClient(
         private const val HTTP_SUCCESS_MAX = 299
         private const val HTTP_UNAUTHORIZED = 401
         private const val HTTP_FORBIDDEN = 403
-        private const val HTTP_NOT_FOUND = 404
+        const val HTTP_NOT_FOUND = 404
         private const val HTTP_TIMEOUT = 408
         private const val HTTP_TOO_MANY_REQUESTS = 429
         private const val HTTP_SERVER_ERROR_MIN = 500

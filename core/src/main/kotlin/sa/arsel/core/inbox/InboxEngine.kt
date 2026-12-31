@@ -242,7 +242,7 @@ internal class InboxEngine(
     }
 
     /** True when the list is up to date. */
-    private fun run(reason: Reason): Boolean {
+    private suspend fun run(reason: Reason): Boolean {
         val start = current()
         val owner = start.owner
         // After one refusal for asking too often the user may try once more, and nothing else may.
@@ -253,7 +253,9 @@ internal class InboxEngine(
             return false
         }
         val age = start.fetchedAtMs?.let { clock() - it }
-        val isListDue = reason != Reason.DUE || start.isListWanted || age == null || age !in 0 until start.ttlMs
+        // From before the identity the server has by now.
+        val isOutdated = start.fetchedAtMs != null && start.fetchedAtMs < store.inAppNotBeforeMs
+        val isListDue = reason != Reason.DUE || start.isListWanted || isOutdated || age == null || age !in 0 until start.ttlMs
 
         for (batch in start.unsent.chunked(BATCH)) {
             when (val stop = send(owner, batch)) {
@@ -268,6 +270,10 @@ internal class InboxEngine(
             return true
         }
 
+        // As in-app messages do. The end of the hold asks again (Registry.refreshMessages).
+        val notBefore = store.inAppNotBeforeMs
+        if (notBefore == ArselStore.IAM_HELD) return false
+        delay((notBefore - clock()).coerceIn(0, ArselStore.IAM_SETTLE_MS))
         val before = current().takeIf { it.owner == owner } ?: return false
         val known = before.actions.filter { it.sent }.map { it.id }.toSet()
         val res =
@@ -322,15 +328,11 @@ internal class InboxEngine(
         }
         if (store.anonymousId != owner) return NOT_READY
         val res = call(ApiClient(baseUrl, store.networkTimeoutMs, log), route(), headers(secret, owner))
-        if (res.result == ApiClient.Result.SUCCESS) store.deviceAccepted()
         if (!ApiClient.isUnknownDevice(res)) return res
         // The answer is late: the phone has another secret by now, or is getting one. [onRegistered] goes on.
-        if (store.deviceSecret != secret || store.secretRefused) return NOT_READY
+        if (store.usableSecret != secret) return NOT_READY
         log.w("the inbox does not know this device, registering again")
-        store.deviceRefused()
-        store.secretRefused = true
-        store.lastRegisteredHash = null
-        register()
+        if (store.markSecret(secret, refused = true)) register()
         return NOT_READY
     }
 
