@@ -2,6 +2,7 @@ package sa.arsel.core.net
 
 import android.content.Context
 import androidx.work.CoroutineWorker
+import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -27,11 +28,17 @@ internal class TokenRefreshWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
+        val bridge = Arsel.fcmBridge
+        if (bridge == null) {
+            // The app has no Firebase any more. A start with it plans the job again.
+            WorkManager.getInstance(applicationContext).cancelUniqueWork(UNIQUE_WORK)
+            return Result.success()
+        }
         // Not initialized: the host has not started the SDK in this process, so there is nobody to
         // hand a token to. The next start asks anyway.
         if (!Registry.initialized) return Result.success()
         val before = Registry.store.pushToken
-        val isInstallationId = refresh(Registry.store, Arsel.fcmBridge) == true
+        val isInstallationId = refresh(Registry.store, bridge) == true
         // A token the server found dead comes back as another one, which is reported. An installation ID
         // comes back the same, and only a registration makes the server send to it again.
         if (isInstallationId && Registry.store.pushToken == before) Registry.controller.registerAgain().join()
@@ -58,9 +65,9 @@ internal class TokenRefreshWorker(
          */
         suspend fun refresh(
             store: ArselStore,
-            bridge: Arsel.FcmBridge?,
+            bridge: Arsel.FcmBridge,
         ): Boolean? {
-            if (bridge == null || store.optedOut) return null
+            if (store.optedOut) return null
             return withTimeoutOrNull(ANSWER_TIMEOUT_MS) {
                 coroutineScope {
                     val answer = async(start = CoroutineStart.UNDISPATCHED) { tokens.first() }

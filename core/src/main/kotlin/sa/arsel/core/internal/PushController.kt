@@ -84,10 +84,12 @@ internal class PushController(
      */
     fun registerAgain(): Job = launchGuarded("registration") { register(force = true, keepsContact = true) }
 
-    /** Keep the push token alive on a phone nobody opens the app on. Not without Firebase, or once opted out. */
+    /** Keep the push token alive on a phone nobody opens the app on. Not for somebody who opted out. */
     fun keepTokenFresh() {
+        // Also in a second process of the app, whose start says nothing about the job.
+        if (Arsel.fcmBridge == null) return
         launchGuarded("token refresh scheduling") {
-            if (state.optedOut || Arsel.fcmBridge == null) queue.cancelTokenRefresh() else queue.scheduleTokenRefresh()
+            if (state.optedOut) queue.cancelTokenRefresh() else queue.scheduleTokenRefresh()
         }
     }
 

@@ -274,6 +274,39 @@ class DeviceRecoveryTest {
     }
 
     @Test
+    fun `after a logout the opt-out is sent again in the same run`() {
+        Arsel.optOut()
+        run()
+        backend.secrets.clear()
+        backend.optedOut.clear()
+
+        Arsel.reset()
+        settle()
+        drain(prefs)
+
+        assertTrue(store.installationId in backend.optedOut)
+    }
+
+    @Test
+    fun `an opt-out is sent again too when the answer to the registration was lost`() {
+        Arsel.optOut()
+        run()
+        backend.secrets.clear()
+        backend.optedOut.clear()
+        backend.losesAnswer = { it.path.endsWith("/push/subscriptions") }
+        Arsel.setPushToken("fcm-2")
+        run()
+
+        backend.losesAnswer = { false }
+        pass(2 * HOUR_MS)
+        Registry.controller.syncDeviceState()
+        run()
+
+        assertTrue(store.installationId in backend.optedOut)
+        assertEquals("REVOKED", store.subscriptionStatus)
+    }
+
+    @Test
     fun `an opt-out stays in force on a phone the server lost`() {
         Arsel.optOut()
         run()
