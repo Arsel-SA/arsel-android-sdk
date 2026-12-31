@@ -76,6 +76,13 @@ internal class PushController(
         }
     }
 
+    /** Keep the push token alive on a phone nobody opens the app on. Not for somebody who opted out. */
+    fun keepTokenFresh() {
+        launchGuarded("token refresh scheduling") {
+            if (state.optedOut) queue.cancelTokenRefresh() else queue.scheduleTokenRefresh()
+        }
+    }
+
     /** Durable, non-resurrectable opt-out. */
     fun unsubscribe() {
         engagements.flushNow()
@@ -87,6 +94,7 @@ internal class PushController(
                 authMode = AuthMode.DEVICE,
             ).copy(person = state.anonymousId),
         )
+        queue.cancelTokenRefresh()
     }
 
     fun engagement(record: EngagementRecord) {

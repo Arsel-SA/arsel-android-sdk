@@ -344,6 +344,7 @@ internal class PushSyncWorker(
             // carries a `status` field, spelling "accepted" — clobber the subscription status.
             if (req.authMode != AuthMode.NONE) {
                 req.commitHash?.let { store.lastRegisteredHash = it }
+                if (req.isOptOut) store.subscriptionStatus = ArselStore.STATUS_REVOKED
                 return false
             }
             captureRegistration(store, body, log)

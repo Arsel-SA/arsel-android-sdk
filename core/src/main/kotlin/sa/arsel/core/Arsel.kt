@@ -10,6 +10,7 @@ import sa.arsel.core.internal.Identifiers
 import sa.arsel.core.model.ArselPushMessage
 import sa.arsel.core.model.EngagementEvent
 import sa.arsel.core.model.EngagementRecord
+import sa.arsel.core.net.TokenRefreshWorker
 import sa.arsel.core.notification.NotificationPermission
 import sa.arsel.core.notification.Notifications
 import sa.arsel.core.notification.RenderResult
@@ -76,7 +77,10 @@ public object Arsel {
             Registry.init(context, config)
             warnIfFirebaseMissing()
             Notifications.ensureDefaultChannel(Registry.appContext, config) // channel at init, not lazily
-            fcmBridge?.requestCurrentToken()
+            fcmBridge?.let {
+                it.requestCurrentToken()
+                Registry.controller.keepTokenFresh()
+            }
             Registry.controller.syncDeviceState()
         }.onFailure { Log.e(TAG, "initialize failed", it) }
     }
@@ -269,6 +273,7 @@ public object Arsel {
         guarded {
             Registry.state.pushToken = token
             Registry.controller.syncDeviceState()
+            TokenRefreshWorker.tokens.tryEmit(Unit)
         }
 
     /**

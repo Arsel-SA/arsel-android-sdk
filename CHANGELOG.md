@@ -33,8 +33,16 @@ No public function changed, so existing code builds as it is.
   `getInstallationId()` and send it to your server again on every start.
 - **`handlePushData()` also answers `true` for an Arsel push without a message.** Do not take `true` as a
   sign that a notification was shown.
+- **Android starts your app's process about once a week for the push token check.** Keep
+  `Application.onCreate` free of work that expects a user, and call `Arsel.initialize` there.
 
 To upgrade, update the dependency. Then check the points above.
+
+### Added
+
+- **The push token is checked about once a week, even if nobody opens the app.** Google can drop the token
+  of a phone that is still in use. A small WorkManager job asks for it and reports one that changed. It opens
+  no session, fetches no in-app messages, shows nothing, and does not run without Firebase or after an opt-out.
 
 ### Fixed
 

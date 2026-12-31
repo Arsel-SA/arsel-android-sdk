@@ -2,9 +2,11 @@ package sa.arsel.core.testing
 
 import android.annotation.SuppressLint
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
 import androidx.work.Operation
+import androidx.work.PeriodicWorkRequest
 import androidx.work.impl.WorkManagerImpl
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.ConcurrentHashMap
@@ -36,6 +38,21 @@ internal class FakeWorkManager private constructor() : WorkManagerImpl(null!!, n
                 busy -= name
             }
         }
+        return operation()
+    }
+
+    override fun enqueueUniquePeriodicWork(
+        name: String,
+        policy: ExistingPeriodicWorkPolicy,
+        work: PeriodicWorkRequest,
+    ): Operation {
+        check(policy == ExistingPeriodicWorkPolicy.KEEP)
+        scheduled += name
+        return operation()
+    }
+
+    override fun cancelUniqueWork(name: String): Operation {
+        scheduled -= name
         return operation()
     }
 

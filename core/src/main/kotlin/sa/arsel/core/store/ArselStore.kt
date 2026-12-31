@@ -531,6 +531,10 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         }
     }
 
+    /** The user asked for no more push: confirmed by the server, or still on its way there. */
+    val optedOut: Boolean
+        get() = subscriptionStatus == STATUS_REVOKED || getRequests().any { it.isOptOut }
+
     // --- lifecycle ---
 
     /**
@@ -649,6 +653,9 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         const val EVENTS_PATH = "/v1/events/send"
 
         const val DEDUPE_IDENTIFY = "identify"
+
+        /** What the backend calls a device that will not be sent to. */
+        const val STATUS_REVOKED = "REVOKED"
 
         const val KEY_BASE_URL = "base_url"
         const val KEY_CLIENT_KEY = "client_key"
