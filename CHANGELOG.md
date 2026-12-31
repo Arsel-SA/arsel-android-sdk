@@ -53,6 +53,7 @@ To upgrade, update the dependency. Then check the points above.
   be sent ahead of the logout. Both are kept now, and sent in their order.
 - **In-app answers over 4096 characters were cut off,** so none of their messages showed.
 - **An event tracked while the queue was being cleaned up could be lost.**
+- **An app killed while it was sending could send an opt-out again after somebody else logged in.**
 - **Messages fetched before a logout could still appear after it.**
 - **Somebody who logged in could go on seeing the in-app messages for nobody,** for up to an hour, and
   longer when the app was restarted.
