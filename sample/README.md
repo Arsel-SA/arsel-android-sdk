@@ -187,9 +187,11 @@ The SDK has **no event callback by design** — it must never call into a host t
   notification permission** first; confirm you sent to the token currently on screen.
 - **Renders in foreground but not background** → you sent a `notification` block (the Console default).
   Use the data-only curl.
-- **Register returns 404** → push is not enabled for that org, or `ARSEL_CLIENT_KEY` is not the
-  `pub_…` key. The SDK treats this as retryable and keeps trying, so fix the key and press
-  **registerNow()**.
+- **`isRegistered=false` with `hasDeviceSecret=true`** → push is not enabled for that org. The last code can
+  be `200`: the device registered for the inbox and in-app messages, without its push token. Enable push
+  and press **registerNow()**.
+- **Register returns 404 and `hasDeviceSecret=false`** → `ARSEL_CLIENT_KEY` is not the `pub_…` key. The SDK
+  treats this as retryable and keeps trying, so fix the key and press **registerNow()**.
 - **Register returns 400** → usually a stale SDK build; re-run `publishToMavenLocal`.
 - **Engagements stay queued** → `hasDeviceSecret=false`. The device registers again by
   itself, and comes back under a new installation id if needed. Press **registerNow()** to try at once.

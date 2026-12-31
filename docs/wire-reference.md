@@ -16,8 +16,8 @@ All under the configured `baseUrl`. Every request carries `X-Arsel-SDK: android/
 | `POST /api/v1/orgs/{clientKey}/push/subscriptions/state` | `X-Arsel-Device-Auth` |
 | `POST /api/v1/orgs/{clientKey}/push/subscriptions/unsubscribe` | `X-Arsel-Device-Auth` |
 | `POST /api/v1/orgs/{clientKey}/push/engagements` | `X-Arsel-Device-Auth` |
-| `GET /api/v1/orgs/{clientKey}/app-inbox/messages` | `X-Arsel-Device-Auth` + `X-Arsel-Anonymous-ID` |
-| `POST /api/v1/orgs/{clientKey}/app-inbox/actions` | `X-Arsel-Device-Auth` + `X-Arsel-Anonymous-ID` |
+| `GET /api/v1/orgs/{clientKey}/app-inbox/messages` | `X-Arsel-Device-Auth` |
+| `POST /api/v1/orgs/{clientKey}/app-inbox/actions` | `X-Arsel-Device-Auth` |
 
 `{clientKey}` is the org's publishable `pub_…` key — the same value passed to `ArselConfig`.
 
@@ -53,11 +53,12 @@ retry after a lost acknowledgement cannot double-count.
 
 `GET …/app-inbox/messages?installationId=…&types=basic` answers `{ version, ttlSeconds, serverTime,
 messages: [ … ] }`. The SDK sends the last `version` as `If-None-Match` and takes `304` as "unchanged". It
-does not ask again by itself before `ttlSeconds` is over. `campaignId` on a message and `person` on the
-answer are optional. An answer whose `person` is not the current `externalId` is dropped.
+does not ask again by itself before `ttlSeconds` is over. `campaignId` on a message is optional.
 
 `POST …/app-inbox/actions` takes `{ installationId, sentAt, types, actions: [ … ] }`, max 50 actions of
 `{ actionId, messageId, type, occurredAt, buttonId }`. `actionId` stays the same across retries.
+
+Both also send the current anonymous ID as `X-Arsel-Anonymous-ID`. It says whose list is meant and is no authentication.
 
 `404` with the code `device_not_found` makes the device register again. After a `429` the SDK waits for
 `Retry-After`.

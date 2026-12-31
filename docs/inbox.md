@@ -45,8 +45,8 @@ was closed.
 | `markClicked(cardId, buttonId)` | the person tapped it, or one of its buttons. Also marks it read |
 | `delete(cardId)` | the person removed it |
 
-All four take the card's own `id`, show in `snapshot` at once and work offline. Calling one twice counts
-once.
+All four take the card's own `id` and work offline. Calling one twice counts once. `snapshot` shows a read,
+a click or a delete at once. It does not show `markViewed`, which is only reported.
 
 The SDK opens no link. When a card or a button is tapped, call `markClicked` and open the link yourself:
 
