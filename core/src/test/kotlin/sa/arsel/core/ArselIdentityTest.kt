@@ -9,6 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import sa.arsel.core.model.AuthMode
 import sa.arsel.core.model.QueuedRequest
 import sa.arsel.core.store.ArselStore
 import sa.arsel.core.testing.FakeBackend
@@ -321,6 +322,31 @@ class ArselIdentityTest {
             assertEquals(if (refusalIsKnown) 0 else 1, backend.attempts("events"))
             assertTrue(store.getRequests().isEmpty())
             prefs.edit().remove(ArselStore.KEY_RENEWED_AT).remove(ArselStore.KEY_RECOVERY_AT).commit()
+        }
+    }
+
+    /** Killed after the next person registered, the app would send what is still there under their registration. */
+    @Test
+    fun `nothing the last person's device sent is left on disk when the next one registers`() {
+        Arsel.setPushToken("fcm-1")
+        settle()
+        drain(prefs)
+        for (hasSecret in listOf(true, false)) {
+            if (!hasSecret) store.deviceSecret = null
+            store.addRequest(store.answer())
+            if (hasSecret) store.addRequest(store.answer().copy(dedupeKey = QueuedRequest.DEDUPE_UNSUBSCRIBE))
+            Arsel.reset()
+            settle()
+            var left: List<AuthMode>? = null
+            backend.refuses = {
+                if (it.path.endsWith("/push/subscriptions")) left = left ?: store.getRequests().map { req -> req.authMode }
+                null
+            }
+
+            drain(prefs)
+
+            assertEquals("has a secret: $hasSecret", listOf(AuthMode.NONE), left)
+            backend.refuses = { null }
         }
     }
 
