@@ -48,6 +48,11 @@ class InstallationIdCheckTest {
     }
 
     @Test
+    fun `nor is an installation ID that changed, which is reported as any other`() {
+        assertEquals(0, registrationsAfterCheck { Arsel.setPushToken("another", isInstallationId = true) })
+    }
+
+    @Test
     fun `nor is an installation ID after an opt-out`() {
         Registry.store.subscriptionStatus = ArselStore.STATUS_REVOKED
         assertEquals(0, registrationsAfterCheck { Arsel.setPushToken(ADDRESS, isInstallationId = true) })

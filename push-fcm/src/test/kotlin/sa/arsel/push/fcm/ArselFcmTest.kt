@@ -7,8 +7,15 @@ import android.content.SharedPreferences
 import com.google.android.gms.tasks.OnFailureListener
 import com.google.android.gms.tasks.OnSuccessListener
 import com.google.android.gms.tasks.Task
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import sa.arsel.core.Arsel
@@ -46,15 +53,25 @@ class ArselFcmTest {
         Arsel.initialize(FakeContext(saved), ArselConfig.Builder("pub_x", "http://127.0.0.1:1").build())
         assertTrue(Arsel.isInitialized())
 
-        ArselPushService().onNewToken("a:token")
+        assertFalse(isInstallationId { onNewToken("a:token") })
         assertTrue("$saved", saved.containsValue("a:token"))
-        ArselPushService().onRegistered("an-installation-id")
+        assertTrue(isInstallationId { onRegistered("an-installation-id") })
         assertTrue("$saved", saved.containsValue("an-installation-id"))
 
         FcmBridgeImpl.fetchToken = { Done("b:token", null) }
         FcmBridgeImpl.requestCurrentToken()
         assertTrue("$saved", saved.containsValue("b:token"))
     }
+
+    /** What the core was told the address is. Only the core's own code can see that, hence the reflection. */
+    private fun isInstallationId(call: ArselPushService.() -> Unit): Boolean =
+        runBlocking {
+            val worker = Class.forName("sa.arsel.core.net.TokenRefreshWorker")
+            val tokens = worker.getDeclaredField("tokens").apply { isAccessible = true }.get(null) as Flow<*>
+            val told = async(start = CoroutineStart.UNDISPATCHED) { tokens.first() }
+            ArselPushService().call()
+            withTimeout(WAIT_MS) { told.await() } as Boolean
+        }
 
     private fun registrationsAfter(failure: Exception): Int {
         var asked = 0
@@ -141,5 +158,9 @@ class ArselFcmTest {
                 val said = answer(method.name, args.orEmpty())
                 if (said == null && method.returnType == SharedPreferences.Editor::class.java) self else said
             } as T
+    }
+
+    private companion object {
+        const val WAIT_MS = 10_000L
     }
 }
