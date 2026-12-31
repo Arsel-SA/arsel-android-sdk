@@ -123,6 +123,8 @@ internal class PushSyncWorker(
                     }
                 }
 
+            // It may be the next person's: what is sent again after a kill would count for them.
+            if (req.authMode == AuthMode.NONE) store.removeRequests(settled)
             val unanswered = if (req.authMode == AuthMode.NONE) repeatRenewal(store, http, req.path, log) else null
             var sent = req
             var response = unanswered ?: http.post(req.path, currentBody(store, req), headers, req.requiresDeviceAuth)

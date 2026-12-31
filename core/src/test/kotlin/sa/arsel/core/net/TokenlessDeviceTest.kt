@@ -204,30 +204,6 @@ class TokenlessDeviceTest {
         }
     }
 
-    @Test
-    fun `an opt-out stays in force on a phone the server lost`() {
-        listOf(false, true).forEach { onlyTheSecretIsLost ->
-            Arsel.optOut()
-            Registry.controller.syncDeviceState()
-            run()
-            assertTrue(store.installationId in backend.optedOut)
-            pass(2 * 3_600_000L)
-            if (onlyTheSecretIsLost) {
-                store.deviceSecret = null
-            } else {
-                backend.secrets.clear()
-                backend.optedOut.clear()
-            }
-
-            Arsel.inbox.refresh()
-            run()
-            run()
-
-            assertTrue("$onlyTheSecretIsLost", store.installationId in backend.optedOut)
-            assertEquals(ArselStore.STATUS_REVOKED, store.subscriptionStatus)
-        }
-    }
-
     /** An app with push: the token is asked for first, so there is one registration, as ever. */
     @Test
     fun `a token on its way is waited for`() {

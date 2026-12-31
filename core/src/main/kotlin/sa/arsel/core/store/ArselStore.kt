@@ -167,7 +167,8 @@ internal class ArselStore(private val prefs: SharedPreferences) {
 
     /**
      * The event that carried the identity was dropped, or the app was killed before it was queued. False
-     * when the server has it, or another event brings it. Marked with a dedupe key, so the worker does not ask again when this one is dropped too.
+     * when the server has it, or another event brings it. Marked with a dedupe key, so the worker does
+     * not ask again when this one is dropped too.
      */
     fun queueIdentityAgain(): Boolean =
         synchronized(queueLock) {
