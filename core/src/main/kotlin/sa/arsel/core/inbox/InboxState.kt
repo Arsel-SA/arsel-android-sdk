@@ -61,7 +61,7 @@ internal class InboxPage(private val messages: JSONArray) {
 
 /** The last list from the server, what was done to it here, and whose it is. Immutable. */
 internal data class InboxState(
-    /** The anonymous id: the server ties an inbox to the phone and this, never to the external id. */
+    /** The anonymous id of the person it is for. */
     val owner: String,
     val version: String? = null,
     /** As the server sent it, so an update of the SDK can read what this version ignores. */

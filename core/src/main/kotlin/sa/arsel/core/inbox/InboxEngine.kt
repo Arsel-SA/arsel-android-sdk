@@ -172,8 +172,8 @@ internal class InboxEngine(
     }
 
     /**
-     * What the last person did and the server has not heard, tried once and never saved. The server knows
-     * a card by its person, so one that comes after the next person registered counts for nobody.
+     * What the last person did and the server has not heard, tried once and never saved. It
+     * goes out before the next person registers.
      */
     private fun sendForLast(last: InboxState) {
         val baseUrl = store.baseUrl ?: return
