@@ -23,7 +23,7 @@ internal object PushBodies {
      * `RegisterPushSubscriptionDto`.
      *
      * @param anonymousId the SDK's person-shaped id, which is what binds the subscription to the
-     *   contact its events already resolve to. Null leaves the device on the contact it has.
+     *   contact its events already resolve to. Null when the call is not about a person.
      */
     fun register(
         installationId: String,
