@@ -9,6 +9,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import sa.arsel.core.Arsel
+import sa.arsel.core.ArselConfig
 import sa.arsel.core.Registry
 import sa.arsel.core.log.ArselLog
 import sa.arsel.core.log.LogLevel
@@ -17,6 +18,7 @@ import sa.arsel.core.model.QueuedRequest
 import sa.arsel.core.store.ArselStore
 import sa.arsel.core.testing.FakeSharedPreferences
 import sa.arsel.core.testing.FakeWorkManager
+import sa.arsel.core.testing.PrefsContext
 import sa.arsel.core.testing.settle
 import sa.arsel.core.testing.startRegistry
 import sa.arsel.core.testing.stopRegistry
@@ -90,6 +92,7 @@ class TokenRefreshWorkerTest {
     fun `an opt-out ends the job, and the next start does not bring it back`() {
         val work = FakeWorkManager.install()
         try {
+            Arsel.fcmBridge = bridge
             startRegistry(FakeSharedPreferences(), "http://127.0.0.1:1")
             Registry.controller.keepTokenFresh()
             settle()
@@ -101,8 +104,27 @@ class TokenRefreshWorkerTest {
             settle()
             assertFalse(TokenRefreshWorker.UNIQUE_WORK in work.scheduled)
         } finally {
+            Arsel.fcmBridge = null
             FakeWorkManager.remove()
             stopRegistry()
+        }
+    }
+
+    @Test
+    fun `the refresh is planned at every start, and stops once Firebase is gone`() {
+        val work = FakeWorkManager.install()
+        try {
+            for ((firebase, planned) in listOf(bridge to true, null to false)) {
+                Arsel.fcmBridge = firebase
+                Arsel.initialize(PrefsContext(FakeSharedPreferences()), ArselConfig.Builder("pub_x", "http://127.0.0.1:1").build())
+                settle()
+                stopRegistry()
+                assertEquals(planned, TokenRefreshWorker.UNIQUE_WORK in work.scheduled)
+            }
+        } finally {
+            Arsel.fcmBridge = null
+            stopRegistry()
+            FakeWorkManager.remove()
         }
     }
 }
