@@ -58,6 +58,8 @@ To upgrade, update the dependency. Then check the points above.
 - **Events and an opt-out waited behind a registration the server answered with a 404.** They now go out at
   their usual pace, and the registration is tried again when the app is used. Only an opt-out made after a
   `reset()` or a change of person still waits for that registration.
+- **An opt-out was lost when the server no longer knew the device.** It is sent again after the device
+  registered.
 - **Events waited while the server answered an opt-out with a 429 or a 5xx.** They now go out each time the
   opt-out is tried again.
 - **An opt-out that could not be sent for seven days, or while 200 other requests were waiting, was dropped.**
@@ -66,6 +68,8 @@ To upgrade, update the dependency. Then check the points above.
   be sent ahead of the logout. Both are kept now, and sent in their order.
 - **In-app answers over 4096 characters were cut off,** so none of their messages showed.
 - **An event tracked while the queue was being cleaned up could be lost.**
+- **A login was lost when the app was killed right after `identify()`.** It is sent on the next start.
+- **An app killed while it was sending could send an opt-out again after somebody else logged in.**
 - **Messages fetched before a logout could still appear after it.**
 - **Somebody who logged in could go on seeing the in-app messages for nobody,** for up to an hour, and
   longer when the app was restarted.

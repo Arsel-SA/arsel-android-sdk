@@ -77,10 +77,8 @@ public object Arsel {
             Registry.init(context, config)
             warnIfFirebaseMissing()
             Notifications.ensureDefaultChannel(Registry.appContext, config) // channel at init, not lazily
-            fcmBridge?.let {
-                it.requestCurrentToken()
-                Registry.controller.keepTokenFresh()
-            }
+            fcmBridge?.requestCurrentToken()
+            Registry.controller.keepTokenFresh()
             Registry.controller.syncDeviceState()
         }.onFailure { Log.e(TAG, "initialize failed", it) }
     }

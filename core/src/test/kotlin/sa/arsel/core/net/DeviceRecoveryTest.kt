@@ -274,6 +274,21 @@ class DeviceRecoveryTest {
     }
 
     @Test
+    fun `an opt-out stays in force on a phone the server lost`() {
+        Arsel.optOut()
+        run()
+        backend.secrets.clear()
+        backend.optedOut.clear()
+
+        Arsel.setPushToken("fcm-2")
+        run()
+
+        assertTrue(store.installationId in backend.optedOut)
+        assertEquals("REVOKED", store.subscriptionStatus)
+        assertTrue(store.getRequests().isEmpty())
+    }
+
+    @Test
     fun `an opted-out phone that becomes a new installation stays opted out`() {
         Arsel.optOut()
         run()
