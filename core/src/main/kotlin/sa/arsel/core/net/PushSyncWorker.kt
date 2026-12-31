@@ -22,8 +22,9 @@ import java.util.UUID
  * calling `track()` while rate-limited retried every ~10s forever. WorkManager still supplies the
  * wakeups; the persisted gate decides whether one does any network.
  *
- * A registration the server answers with 404 has a wait of its own, and is no failed drain: it can be
- * refused for as long as the organization has push switched off, and events must not wait for that.
+ * A registration the server answers with 404 has a wait of its own, and is no failed drain: a push token
+ * is refused for as long as the organization has push switched off, and events must not wait for that.
+ * The device then registers without it, for the inbox and in-app messages, and the token waits.
  */
 internal class PushSyncWorker(
     appContext: Context,
@@ -72,9 +73,11 @@ internal class PushSyncWorker(
                 if (store.isFromPerson(req) && req.dedupeKey == null) identityDropped = true
                 continue
             }
-            if (req.authMode == AuthMode.NONE && DrainPolicy.isGated(store.deviceNotBeforeMs, startedAt)) registrationWaits = true
-            val behindIt =
-                req.authMode == AuthMode.NONE || (req.authMode == AuthMode.DEVICE && !store.oldRegistrationServes && !req.isOptOut)
+            if (req.authMode == AuthMode.NONE && DrainPolicy.isGated(store.deviceNotBeforeMs, startedAt)) {
+                if (store.needsDevice) registrationWaits = true
+                continue
+            }
+            val behindIt = req.authMode == AuthMode.DEVICE && !store.oldRegistrationServes && !req.isOptOut
             if (registrationWaits && behindIt) continue
             if (onlyEvents && req.authMode != AuthMode.CLIENT_KEY) continue
             if (req.isOptOut && isAheadOfItsPerson(store, req)) {
@@ -123,33 +126,48 @@ internal class PushSyncWorker(
             // It may be the next person's: what is sent again after a kill would count for them.
             if (req.authMode == AuthMode.NONE) store.removeRequests(settled)
             val unanswered = if (req.authMode == AuthMode.NONE) repeatRenewal(store, http, req.path, log) else null
-            val response = unanswered ?: http.post(req.path, currentBody(store, req), headers, req.requiresDeviceAuth)
+            var sent = req
+            var response =
+                unanswered
+                    ?: updateTokenHolder(store, http, req)
+                    ?: http.post(req.path, currentBody(store, req), headers, req.requiresDeviceAuth)
+            if (unanswered == null && response.code == ApiClient.HTTP_NOT_FOUND && store.needsDevice) {
+                withoutToken(req)?.let { bare ->
+                    val answer = http.post(bare.path, currentBody(store, bare))
+                    if (answer.result == ApiClient.Result.SUCCESS) sent = bare
+                    // A server that takes none without a token leaves the first answer standing.
+                    if (answer.result != ApiClient.Result.PERMANENT) response = answer
+                }
+            }
             recordOutcome(store, req.path, response)
             when (response.result) {
                 ApiClient.Result.SUCCESS -> {
-                    if (applyConfirmed(store, req, response.body, log)) identityQueued = true
-                    settled.add(req.id)
+                    if (applyConfirmed(store, sent, response.body, log)) identityQueued = true
+                    if (sent === req) settled.add(req.id) else waitWithRegistration(store, req)
                     // The last person's too, if it is still here: it would count for this one again.
                     if (req.isOptOut && !store.rebindPending) settled += store.getRequests().filter { it.isOptOut }.map { it.id }
                     if (store.isFromPerson(req)) releaseInApp(store)
                     if (req.authMode == AuthMode.NONE) {
-                        if (store.usableSecret == null) renewInstallation(store, http, req, log)
+                        if (store.usableSecret == null) renewInstallation(store, http, sent, log)
                         if (store.usableSecret != null) secretArrived = true
                         // One that [captureRegistration] queued.
                         if (store.getRequests().any { it.isOptOut && it !in requests }) optOutWaited = true
+                        if (store.usableSecret != null && Registry.initialized) Registry.inbox.onRegistered()
                     }
                 }
                 ApiClient.Result.PERMANENT -> {
                     settled.add(req.id)
                     if (store.isFromPerson(req) && req.dedupeKey == null) identityDropped = true
+                    // A server that takes no registration without a token is not asked at every opening.
+                    if (req.authMode == AuthMode.NONE && withoutToken(req) == null) waitWithRegistration(store, req)
                 }
                 ApiClient.Result.REAUTH -> {
                     val dropped = isLastPersonsAnswer(store, req)
                     if (dropped) settled.add(req.id)
-                    val sent = headers[ApiClient.HEADER_DEVICE_AUTH]
-                    if (sent != null && ApiClient.isUnknownDevice(response)) {
+                    val secret = headers[ApiClient.HEADER_DEVICE_AUTH]
+                    if (secret != null && ApiClient.isUnknownDevice(response)) {
                         log.w("device refused — registering again")
-                        store.markSecret(sent, refused = true)
+                        store.markSecret(secret, refused = true)
                         requestReregistration(log)
                     } else if (!dropped) {
                         retry = true
@@ -160,9 +178,9 @@ internal class PushSyncWorker(
                         if (isOnlyForASecret(store, req)) {
                             settled.add(req.id) // the next recovery sends another
                         } else {
-                            store.deviceNotBeforeMs = System.currentTimeMillis() + RetryPolicy.backoffMs(REFUSED_ATTEMPT, null)
-                            registrationWaits = true
-                            if (store.oldRegistrationServes) Registry.refreshInApp()
+                            waitWithRegistration(store, req)
+                            registrationWaits = store.needsDevice
+                            if (store.oldRegistrationServes) Registry.refreshMessages()
                         }
                         continue
                     }
@@ -214,11 +232,32 @@ internal class PushSyncWorker(
         return Result.retry()
     }
 
+    private fun waitWithRegistration(
+        store: ArselStore,
+        registration: QueuedRequest,
+    ) {
+        // Somebody else uses the device by now, and their registration was not refused.
+        val person = JSONObject(registration.body).optString(PushBodies.FIELD_ANONYMOUS_ID)
+        if (person.isNotEmpty() && person != store.anonymousId) return
+        store.deviceNotBeforeMs = System.currentTimeMillis() + RetryPolicy.backoffMs(REFUSED_ATTEMPT, null)
+    }
+
+    /**
+     * The same registration for the inbox and in-app messages only. Null for anything that has no token to
+     * leave out. It commits no fingerprint: the token is still to be reported.
+     */
+    private fun withoutToken(req: QueuedRequest): QueuedRequest? {
+        if (req.authMode != AuthMode.NONE) return null
+        val body = runCatching { JSONObject(req.body) }.getOrNull() ?: return null
+        if (body.remove(PushBodies.FIELD_DEVICE_TOKEN) == null) return null
+        return req.copy(body = body.toString(), commitHash = null)
+    }
+
     /** The device is registered as it is, and nobody else is using it: this only asked for another secret. */
     private fun isOnlyForASecret(
         store: ArselStore,
         registration: QueuedRequest,
-    ): Boolean = !store.rebindPending && registration.commitHash != null && registration.commitHash == store.lastRegisteredHash
+    ): Boolean = store.isPersonRegistered && registration.commitHash != null && registration.commitHash == store.lastRegisteredHash
 
     /** Sent once the new registration is in, it would be the next person's. */
     private fun isLastPersonsAnswer(
@@ -233,7 +272,7 @@ internal class PushSyncWorker(
     ): Boolean = store.rebindPending && !store.isRepairing && optOut.person == store.anonymousId
 
     private fun releaseInApp(store: ArselStore) {
-        if (store.releaseInApp(System.currentTimeMillis())) Registry.refreshInApp()
+        if (store.releaseInApp(System.currentTimeMillis())) Registry.refreshMessages()
     }
 
     /** The body as queued, naming the installation this device is now (see [renewInstallation]). */
@@ -267,7 +306,8 @@ internal class PushSyncWorker(
 
     /**
      * Repeats a new installation's request that was never answered, unchanged, before anything else is
-     * registered. Its answer when it is refused for now, which then goes for the next registration too.
+     * registered. Without its token once push was switched off meanwhile. Its answer when it is refused for
+     * now, which then goes for the next registration too.
      */
     private fun repeatRenewal(
         store: ArselStore,
@@ -276,7 +316,24 @@ internal class PushSyncWorker(
         log: ArselLog,
     ): ApiClient.Response? {
         val body = store.unconfirmedRenewal ?: return null
-        return sendRenewal(store, http, path, body, log).takeIf { it.result == ApiClient.Result.RETRYABLE }
+        var answer = sendRenewal(store, http, path, body, log)
+        val bare = JSONObject(body)
+        if (answer.code == ApiClient.HTTP_NOT_FOUND && bare.remove(PushBodies.FIELD_DEVICE_TOKEN) != null) {
+            answer = sendRenewal(store, http, path, bare.toString(), log)
+        }
+        return answer.takeIf { it.result == ApiClient.Result.RETRYABLE }
+    }
+
+    /** Registers the old installation for the current person before the push token moves. */
+    private fun updateTokenHolder(
+        store: ArselStore,
+        http: ApiClient,
+        registration: QueuedRequest,
+    ): ApiClient.Response? {
+        val holder = store.tokenHolder ?: return null
+        val bare = withoutToken(registration) ?: return null
+        val answer = http.post(bare.path, JSONObject(bare.body).put(PushBodies.FIELD_INSTALLATION_ID, holder).toString())
+        return answer.takeIf { it.result == ApiClient.Result.RETRYABLE }
     }
 
     private fun sendRenewal(
@@ -290,7 +347,9 @@ internal class PushSyncWorker(
         if (response.result == ApiClient.Result.SUCCESS) {
             // Without a secret when the server had it already. The next recovery asks for another.
             val secret = runCatching { JSONObject(response.body.orEmpty()) }.getOrNull()?.readString(FIELD_DEVICE_SECRET)
-            store.adoptInstallation(JSONObject(body).getString(PushBodies.FIELD_INSTALLATION_ID), secret)
+            val sent = JSONObject(body)
+            val hasToken = sent.has(PushBodies.FIELD_DEVICE_TOKEN)
+            store.adoptInstallation(sent.getString(PushBodies.FIELD_INSTALLATION_ID), secret, hasToken)
             captureRegistration(store, path, response.body, log)
             log.w("device secret was lost — registered as a new installation")
         } else if (response.result != ApiClient.Result.RETRYABLE) {
@@ -352,10 +411,13 @@ internal class PushSyncWorker(
                 return false
             }
             captureRegistration(store, req.path, body, log)
-            val sent = runCatching { JSONObject(req.body).optString(PushBodies.FIELD_ANONYMOUS_ID) }.getOrNull()
+            val asked = runCatching { JSONObject(req.body) }.getOrNull()
+            store.registeredWithoutToken = asked?.has(PushBodies.FIELD_DEVICE_TOKEN) == false
+            if (!store.registeredWithoutToken) store.tokenHolder = null
+            val sent = asked?.optString(PushBodies.FIELD_ANONYMOUS_ID)
             val wasPending = store.rebindPending
             val queued = store.confirmRegistration(sent, req.commitHash)
-            if (wasPending && !store.rebindPending && store.inAppNotBeforeMs == 0L) Registry.refreshInApp()
+            if (wasPending && !store.rebindPending && store.inAppNotBeforeMs == 0L) Registry.refreshMessages()
             return queued
         }
 

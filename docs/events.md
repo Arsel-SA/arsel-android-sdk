@@ -142,7 +142,7 @@ them.
 | --- | --- |
 | `2xx` | delivered |
 | `408`, `429`, `5xx` | retryable. Events still go out past an opt-out that is answered like this |
-| `404` | retryable — an org whose push channel isn't switched on yet answers this, and giving up would strand an install that would have worked tomorrow. Events and an opt-out behind a refused registration still go out, but an opt-out made after a `reset()` waits for it; the registration is tried again when the app is used, 5 to 7.5 minutes later at the earliest |
+| `404` | retryable. An org whose push channel isn't switched on yet answers this to a push token, and the device then registers without it, for the inbox and in-app messages. Events and an opt-out behind a refused registration still go out, but an opt-out made after a `reset()` waits for it; the registration is tried again when the app is used, 5 to 7.5 minutes later at the earliest |
 | no response (offline, DNS, TLS) | retryable |
 | `404` on a device route, with the plain message `Not Found` | the device registers again, and gets a new installation id, at most once an hour, if the server gives no secret for the old one |
 | any other `404`, `401` or `403` on a device route | retryable |

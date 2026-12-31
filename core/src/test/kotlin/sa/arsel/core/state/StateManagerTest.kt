@@ -89,6 +89,7 @@ class StateManagerTest {
 
     @Test
     fun `an unchanged device is not re-reported`() {
+        store.confirmRegistration(store.anonymousId, null)
         store.lastRegisteredHash = state.currentDeviceHash(DEVICE)
 
         assertTrue(state.hasReportedCurrentState(DEVICE))
@@ -190,6 +191,7 @@ class StateManagerTest {
 
     @Test
     fun `a registered device reports changes through state`() {
+        store.confirmRegistration(store.anonymousId, null)
         state.deviceSecret = "dsk_secret"
         store.lastRegisteredHash = state.currentDeviceHash(DEVICE)
 

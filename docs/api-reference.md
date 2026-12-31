@@ -102,7 +102,7 @@ Logout. Clears the contact binding, **rotates the anonymous id**, and leaves the
 registered and receiving. The device re-registers under the new anonymous id, which is what moves
 its subscription off the previous person's contact. In-app messages of the previous person are
 removed at once, also one on screen, and new ones arrive only after the server has confirmed that
-registration.
+registration. The [inbox](inbox.md#who-sees-it) is emptied too.
 
 **Not an unsubscribe** — see [`optOut()`](#optout).
 
@@ -119,6 +119,32 @@ registration; re-opting-in is a separate, explicit act.
 
 Call it only when the user actually asks to stop receiving notifications. Calling it on logout leaves
 the handset permanently unreachable.
+
+---
+
+## `inbox`
+
+```kotlin
+val inbox: ArselInbox
+
+val snapshot: ArselInboxSnapshot
+@JvmOverloads fun refresh(callback: ArselInboxRefreshCallback? = null)
+fun markViewed(cardId: String)
+fun markRead(cardId: String)
+@JvmOverloads fun markClicked(cardId: String, buttonId: String? = null)
+fun delete(cardId: String)
+fun addListener(listener: ArselInboxListener)
+fun removeListener(listener: ArselInboxListener)
+```
+
+The messages saved for the person using this phone. Any thread. Every call returns at once and works
+offline, and listeners and the callback run on the main thread. See [App inbox](inbox.md).
+
+| Type | |
+| --- | --- |
+| `ArselInboxSnapshot` | `cards`, `unreadCount`, `lastUpdatedAtMs` |
+| `ArselInboxCard` | `id`, `campaignId`, `type`, `title`, `body`, `imageUrl`, `buttons`, `data`, `category`, `isPinned`, `deliveredAtMs`, `expiresAtMs`, `isRead`, `isClicked` |
+| `ArselInboxButton` | `id`, `label`, `action` (`ACTION_DEEP_LINK`, `ACTION_URL`, `ACTION_NONE`), `value` |
 
 ---
 

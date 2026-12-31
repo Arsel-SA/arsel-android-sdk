@@ -47,8 +47,11 @@ dashboard, mapping the revenue property. Line items are not a first-class struct
 written server-side or by import. Page and app script are the least trustworthy places to write a
 durable customer record from.
 
-**No App Inbox, no in-app messages, no native display units.** If you use those, they don't have an
-equivalent yet and need to come out of the app.
+**App Inbox needs a screen of your own.** The SDK keeps the list and your app draws it, see
+[App inbox](inbox.md). In-app messages need no code.
+
+**No native display units.** If you use those, they don't have an equivalent yet and need to come out of the
+app.
 
 ---
 

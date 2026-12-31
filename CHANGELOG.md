@@ -24,8 +24,7 @@ No public function changed, so existing code builds as it is.
 - **The anonymous id changes once after this update for somebody logged in with an `externalId`.** What they
   identified with and which in-app messages they have seen stay. Do not keep the anonymous id yourself.
 - **After `reset()`, a change of person or that one-time change, in-app messages wait until the device is
-  registered again.** None show while it is offline. While push is switched off for the organization none
-  show after a `reset()` or a change of person.
+  registered again.** None show while it is offline.
 - **In-app messages are fetched a few seconds after the server took the identity:** after a registration,
   and after `identify()` with something new. Until then, and while the server refuses events, those already
   on the device show. An "app open" message can miss the first start after the update.
@@ -33,8 +32,21 @@ No public function changed, so existing code builds as it is.
   `getInstallationId()` and send it to your server again on every start.
 - **`handlePushData()` also answers `true` for an Arsel push without a message.** Do not take `true` as a
   sign that a notification was shown.
+- **A device registers without a push token too,** for the inbox and in-app messages, and again when it gets
+  one. This includes phones without Firebase and organizations with push switched off. Every device registers
+  once more after this update. An app without push now sends device details: check your Data safety form
+  against [Data safety](docs/data-safety.md).
+- **If your server links devices with `POST /v1/push/devices` and your app never calls `identify()`,** send it
+  `getInstallationId()` on every start and link the device again each time: a later registration can undo the
+  link. Or call `identify()` in the app.
 
 To upgrade, update the dependency. Then check the points above.
+
+### Added
+
+- **App inbox.** `Arsel.inbox` holds the messages saved for the person using the phone, with an unread count
+  and functions to mark them viewed, read or clicked, to delete them, to refresh and to listen for changes.
+  Your app draws the screen. It works offline and without push. See [App inbox](docs/inbox.md).
 
 ### Fixed
 

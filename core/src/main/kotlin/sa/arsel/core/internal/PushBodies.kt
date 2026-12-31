@@ -24,10 +24,11 @@ internal object PushBodies {
      *
      * @param anonymousId the SDK's person-shaped id, which is what binds the subscription to the
      *   contact its events already resolve to.
+     * @param deviceToken null registers the device for the inbox and in-app messages only.
      */
     fun register(
         installationId: String,
-        deviceToken: String,
+        deviceToken: String?,
         anonymousId: String,
         device: DeviceSnapshot,
     ): JSONObject {
@@ -59,7 +60,7 @@ internal object PushBodies {
      */
     fun state(
         installationId: String,
-        deviceToken: String,
+        deviceToken: String?,
         device: DeviceSnapshot,
     ): JSONObject =
         JSONObject()

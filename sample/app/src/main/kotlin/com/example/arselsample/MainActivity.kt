@@ -2,6 +2,7 @@ package com.example.arselsample
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.graphics.Typeface
 import android.os.Bundle
 import android.os.Handler
@@ -135,6 +136,9 @@ class MainActivity : AppCompatActivity() {
             button("Run the merge proof (track → identify → track)", ::runMergeProof),
         )
 
+        root.addView(sectionRule())
+        root.addView(button("Open the inbox") { startActivity(Intent(this, InboxActivity::class.java)) })
+
         root.addView(label("FCM registration token"))
         tokenView = mono(selectable = true).apply { text = "(loading…)" }.also { root.addView(it) }
         root.addView(
@@ -151,7 +155,7 @@ class MainActivity : AppCompatActivity() {
             note(
                 "Never press this and everything above still works. That is the point: on a fresh " +
                     "install, track() and identify() build a contact with a real event history " +
-                    "while enablementStatus stays NOT_DETERMINED and no subscription row exists.",
+                    "while enablementStatus stays NOT_DETERMINED. The inbox works too.",
             ),
         )
         root.addView(

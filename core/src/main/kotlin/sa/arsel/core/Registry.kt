@@ -3,11 +3,14 @@ package sa.arsel.core
 import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import sa.arsel.core.inapp.InAppController
 import sa.arsel.core.inapp.InAppPresenter
+import sa.arsel.core.inbox.InboxEngine
 import sa.arsel.core.internal.EventController
 import sa.arsel.core.internal.ForegroundWatcher
 import sa.arsel.core.internal.InstallTracker
@@ -18,6 +21,7 @@ import sa.arsel.core.model.DeviceInfo
 import sa.arsel.core.net.RequestQueue
 import sa.arsel.core.state.StateManager
 import sa.arsel.core.store.ArselStore
+import java.io.File
 
 /**
  * Lightweight service locator (no Hilt/Koin forced on hosts) — the Klaviyo-style Registry.
@@ -52,6 +56,8 @@ internal object Registry {
 
     lateinit var inApp: InAppController
         private set
+    lateinit var inbox: InboxEngine
+        private set
     lateinit var scope: CoroutineScope
         private set
 
@@ -84,7 +90,7 @@ internal object Registry {
         queue = RequestQueue(appContext, store)
         controller =
             PushController(appContext, cfg, state, queue, scope, log) {
-                Arsel.fcmBridge?.requestCurrentToken()
+                Arsel.fcmBridge?.requestCurrentToken() != null
             }
         inApp = InAppController(cfg.clientKey, store, queue::enqueue, scope, log, onSecretRefused = { controller.syncDeviceState() })
         // The observer is passed into the constructor rather than attached later: Registry.init
@@ -97,6 +103,19 @@ internal object Registry {
         // Before anything reads the anonymous id or the cached in-app messages.
         runCatching { if (store.repairIdentity() || store.inAppNotBeforeMs == ArselStore.IAM_HELD) queue.scheduleDrain() }
             .onFailure { log.w("identity repair failed", it) }
+        val mainThread = Handler(Looper.getMainLooper())
+        inbox =
+            InboxEngine(
+                Arsel.inbox,
+                store,
+                File(appContext.noBackupFilesDir, "arsel_inbox.json"),
+                scope,
+                log,
+                { mainThread.post(it) },
+                controller::syncDeviceState,
+                queue::scheduleInboxSync,
+            )
+        Arsel.inbox.engine = inbox
         initialized = true
         watchForeground()
         // Ahead of the first session, so the install leads the timeline.
@@ -110,14 +129,17 @@ internal object Registry {
         if (visible) {
             runCatching { sessions.onForeground() }
                 .onFailure { log.w("session start failed", it) }
+            inbox.onForeground()
         }
         runCatching { inApp.start(refresh = visible) }
             .onFailure { log.w("in-app start failed", it) }
     }
 
-    /** In-app messages waited for this. A process nobody is looking at leaves the fetch to the first foreground. */
-    fun refreshInApp() {
-        if (initialized && !inAppFetchDeferred) inApp.refresh(force = true)
+    /** Messages waited for this. A process nobody is looking at leaves the fetch to the first foreground. */
+    fun refreshMessages() {
+        if (!initialized || inAppFetchDeferred) return
+        inApp.refresh(force = true)
+        inbox.sync(InboxEngine.Reason.CHANGED)
     }
 
     private fun isProcessInForeground(): Boolean =
@@ -143,6 +165,7 @@ internal object Registry {
                 clock = System::currentTimeMillis,
                 onForeground = {
                     controller.syncDeviceState()
+                    inbox.onForeground()
                     val opened =
                         runCatching { sessions.onForeground() }
                             .onFailure { log.w("session start failed", it) }

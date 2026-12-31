@@ -105,6 +105,23 @@ internal class ArselStore(private val prefs: SharedPreferences) {
     val rebindPending: Boolean
         get() = prefs.getBoolean(KEY_REBIND_PENDING, false)
 
+    /** The anonymous id of the last registration that went through. Null when a version without the inbox sent it. */
+    val registeredPerson: String?
+        get() = prefs.getString(KEY_REGISTERED_PERSON, null)
+
+    /** The inbox is kept under the anonymous id, so nothing asks for it before this is true. */
+    val isPersonRegistered: Boolean
+        get() = !rebindPending && registeredPerson == anonymousId
+
+    /** The server does not have this device, or not as the person using it. */
+    val needsDevice: Boolean
+        get() = usableSecret == null || !isPersonRegistered
+
+    /** The server knows this device, but no push token of it: it gave none, or push was switched off. */
+    var registeredWithoutToken: Boolean
+        get() = prefs.getBoolean(KEY_REGISTERED_WITHOUT_TOKEN, false)
+        set(v) = prefs.edit().putBoolean(KEY_REGISTERED_WITHOUT_TOKEN, v).apply()
+
     /** The pending id is for the same person, and the server refused it: the registration before it still serves. */
     val oldRegistrationServes: Boolean
         get() = isRepairing && deviceNotBeforeMs > 0
@@ -125,6 +142,7 @@ internal class ArselStore(private val prefs: SharedPreferences) {
             synchronized(anonymousLock) {
                 val edit = prefs.edit()
                 if (hash != null) edit.putString(KEY_REG_HASH, hash)
+                if (!sentAnonymousId.isNullOrEmpty()) edit.putString(KEY_REGISTERED_PERSON, sentAnonymousId)
                 val id = anonymousId
                 val identify = if (sentAnonymousId == id) identifyRequest(id) else null
                 val owed = identify != null && !isPersonQueued()
@@ -336,13 +354,20 @@ internal class ArselStore(private val prefs: SharedPreferences) {
             prefs.edit().putString(KEY_UNCONFIRMED_RENEWAL, v).commit()
         }
 
+    /** The installation this device was before, until its push token is registered again. */
+    var tokenHolder: String?
+        get() = prefs.getString(KEY_TOKEN_HOLDER, null)
+        set(v) = prefs.edit().putString(KEY_TOKEN_HOLDER, v).apply()
+
     /** The new installation, once the server has it. */
     fun adoptInstallation(
         id: String,
         secret: String?,
+        hasToken: Boolean,
     ): Unit =
         synchronized(installationLock) {
             prefs.edit()
+                .apply { if (!hasToken) putString(KEY_TOKEN_HOLDER, tokenHolder ?: installationId) }
                 .putString(KEY_INSTALLATION_ID, id)
                 .putString(KEY_DEVICE_SECRET, secret)
                 .remove(KEY_SECRET_REFUSED)
@@ -597,6 +622,8 @@ internal class ArselStore(private val prefs: SharedPreferences) {
                     .remove(KEY_INSTALLATION_ID)
                     .remove(KEY_ANONYMOUS_ID)
                     .remove(KEY_REBIND_PENDING)
+                    .remove(KEY_REGISTERED_PERSON)
+                    .remove(KEY_REGISTERED_WITHOUT_TOKEN)
                     .remove(KEY_REPAIRING)
                     .remove(KEY_IAM_NOT_BEFORE)
                     .remove(KEY_EXTERNAL_ID)
@@ -615,6 +642,7 @@ internal class ArselStore(private val prefs: SharedPreferences) {
                     .remove(KEY_RECOVERY_AT)
                     .remove(KEY_RENEWED_AT)
                     .remove(KEY_UNCONFIRMED_RENEWAL)
+                    .remove(KEY_TOKEN_HOLDER)
                     .remove(KEY_DEVICE_NOT_BEFORE)
                     .remove(KEY_SUBSCRIPTION_ID)
                     .remove(KEY_SUBSCRIPTION_STATUS)
@@ -661,6 +689,8 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         const val KEY_INSTALLATION_ID = "installation_id"
         const val KEY_ANONYMOUS_ID = "anonymous_id"
         const val KEY_REBIND_PENDING = "rebind_pending"
+        const val KEY_REGISTERED_PERSON = "registered_person"
+        const val KEY_REGISTERED_WITHOUT_TOKEN = "registered_without_token"
         const val KEY_REPAIRING = "repairing"
         const val KEY_IDENTITY_REPAIRED = "identity_repaired"
         const val KEY_EXTERNAL_ID = "external_id"
@@ -680,6 +710,7 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         const val KEY_RECOVERY_AT = "recovery_at"
         const val KEY_RENEWED_AT = "renewed_at"
         const val KEY_UNCONFIRMED_RENEWAL = "unconfirmed_renewal"
+        const val KEY_TOKEN_HOLDER = "token_holder"
         const val KEY_DEVICE_NOT_BEFORE = "device_not_before"
         const val KEY_SUBSCRIPTION_ID = "subscription_id"
         const val KEY_SUBSCRIPTION_STATUS = "subscription_status"

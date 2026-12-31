@@ -100,9 +100,9 @@ notification permission yet.**
    external ID, and the anonymous contact must be gone. This is the only end-to-end proof that an
    anonymous history survives identification — if it regresses, every pre-login event a customer
    collects is silently orphaned.
-3. **Confirm no subscription exists.** `enablementStatus` should still read `NOT_DETERMINED`, and
-   the contact should show no push subscription. A contact with a real event history and no way to
-   push to them is the correct shape, not a bug.
+3. **Confirm the notification permission is still open.** `enablementStatus` should still read
+   `NOT_DETERMINED`. The device is registered all the same: the inbox and in-app messages need that, and no
+   permission.
 4. **`reset()`, then track again.** The anonymous ID on screen must change, and the new event must
    land on a *different* contact. This is what stops a shared handset handing the next user the
    previous one's history.

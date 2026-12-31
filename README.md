@@ -34,6 +34,7 @@ delivery needs push.
 | **[Events](docs/events.md)** | Custom events, properties, limits, reserved events, sessions, durability. |
 | **[Identity](docs/identity.md)** | Anonymous → identified, the identifier ladder, merges, `reset()` vs `optOut()`. |
 | **[Push notifications](docs/push-notifications.md)** | Channels, icons, permission, actions, deep links, engagement. |
+| **[App inbox](docs/inbox.md)** | Saved messages your app shows: list, unread count, read, delete, offline. |
 | **[API reference](docs/api-reference.md)** | Every method: signature, arguments, threading, when to call it. |
 | **[Troubleshooting](docs/troubleshooting.md)** | Symptom → cause → fix, including the OEM-specific ones. |
 | **[Data safety](docs/data-safety.md)** | What the SDK collects, and how to fill in Play's Data safety form. |

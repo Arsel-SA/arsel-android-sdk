@@ -2,9 +2,11 @@ package sa.arsel.core.internal
 
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import sa.arsel.core.ArselConfig
 import sa.arsel.core.log.ArselLog
@@ -32,8 +34,8 @@ internal class PushController(
     private val queue: RequestQueue,
     private val scope: CoroutineScope,
     private val log: ArselLog,
-    /** Re-asks the push provider for a token. See [syncDeviceState]. */
-    private val requestPushToken: () -> Unit = {},
+    /** Re-asks the push provider for a token. False when the app has none. See [syncDeviceState]. */
+    private val requestPushToken: () -> Boolean = { false },
 ) {
     /** Serialises registration so two triggers cannot each burn a single-use contact token. */
     private val registrationMutex = Mutex()
@@ -48,14 +50,11 @@ internal class PushController(
      */
     fun syncDeviceState() {
         launchGuarded("device state sync") {
-            if (state.pushToken == null) {
-                // The fetch at initialize() is one-shot and fails on a cold start with no network.
-                // FCM only calls onNewToken when a token is *created*, so an app that already had
-                // one — the usual case when an existing Firebase app adopts this SDK — never gets a
-                // second chance and stays silently unreachable. Foreground is that second chance.
-                requestPushToken()
-                return@launchGuarded
-            }
+            // The fetch at initialize() is one-shot and fails on a cold start with no network.
+            // FCM only calls onNewToken when a token is *created*, so an app that already had
+            // one — the usual case when an existing Firebase app adopts this SDK — never gets a
+            // second chance and stays silently unreachable. Foreground is that second chance.
+            if (state.pushToken == null && tokenArrives()) return@launchGuarded // setPushToken reports it
             val device = DeviceInfo.collect(context, state.notificationPermissionRequested)
             // Register mints the device secret, and is the only call that rebinds the contact after
             // a logout.
@@ -66,6 +65,17 @@ internal class PushController(
             if (state.hasReportedCurrentState(device)) return@launchGuarded
             enqueueStateReport(device)
         }
+    }
+
+    /**
+     * The inbox and in-app messages need a registration and no push token, so a phone without one
+     * registers too. Where a token is on its way it gets a moment, so that one registration carries both.
+     * Not on a phone that registered without one before: a logout there should not take seconds.
+     */
+    private suspend fun tokenArrives(): Boolean {
+        val hasProvider = requestPushToken()
+        if (!hasProvider || !state.needsRegistration() || state.registeredWithoutToken) return false
+        return withTimeoutOrNull(TOKEN_WAIT_MS) { state.pushTokens.first { it != null } } != null
     }
 
     /** Register unconditionally. */
@@ -107,7 +117,6 @@ internal class PushController(
 
     private suspend fun register(force: Boolean) =
         registrationMutex.withLock {
-            val deviceToken = state.pushToken ?: return@withLock
             val device = DeviceInfo.collect(context, state.notificationPermissionRequested)
             if (!force && !state.mayRegister(device)) return@withLock
 
@@ -117,7 +126,7 @@ internal class PushController(
                     "${base()}/subscriptions",
                     PushBodies.register(
                         state.installationId,
-                        deviceToken,
+                        state.pushToken,
                         state.anonymousId,
                         device,
                     ),
@@ -132,11 +141,10 @@ internal class PushController(
     // --- device state ---
 
     private fun enqueueStateReport(device: DeviceSnapshot) {
-        val deviceToken = state.pushToken ?: return
         queue.enqueue(
             request(
                 "${base()}/subscriptions/state",
-                PushBodies.state(state.installationId, deviceToken, device),
+                PushBodies.state(state.installationId, state.pushToken, device),
                 dedupeKey = DEDUPE_STATE,
                 authMode = AuthMode.DEVICE,
                 commitHash = state.currentDeviceHash(device),
@@ -192,5 +200,6 @@ internal class PushController(
     private companion object {
         const val DEDUPE_REGISTER = "register"
         const val DEDUPE_STATE = "state"
+        const val TOKEN_WAIT_MS = 5_000L
     }
 }

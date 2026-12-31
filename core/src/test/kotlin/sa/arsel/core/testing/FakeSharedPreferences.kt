@@ -1,6 +1,8 @@
 package sa.arsel.core.testing
 
 import android.content.SharedPreferences
+import java.io.File
+import java.nio.file.Files
 import java.util.Collections
 
 /**
@@ -8,13 +10,19 @@ import java.util.Collections
  * on the JVM. `SharedPreferences` is an interface, so implementing it costs nothing at runtime —
  * unlike the mockable `android.jar`, whose concrete implementation throws from every method.
  *
- * [SharedPreferences.Editor.commit] and `apply()` are both immediate here. That is not a
- * simplification that matters to these tests: what the store relies on is that a flushed write is
- * visible to the next read, which holds either way.
+ * [SharedPreferences.Editor.commit] and `apply()` are both visible to the next read, as in the real one.
  */
 internal open class FakeSharedPreferences : SharedPreferences {
     /** Synchronized, as the real one is: the app and the worker share a file from different threads. */
     private val values = Collections.synchronizedMap(linkedMapOf<String, Any?>())
+
+    @Volatile private var disk = mapOf<String, Any?>()
+
+    /** What a killed app comes back to: `apply()` may not have reached the disk, `commit()` has. */
+    fun afterKill() = FakeSharedPreferences().also { it.values.putAll(disk) }
+
+    /** The app's own files, which outlive a restart as this does. */
+    val folder: File by lazy { Files.createTempDirectory("arsel").toFile().also { it.deleteOnExit() } }
 
     /** Runs after every write, which is where a process may die. */
     var onWrite: () -> Unit = {}
@@ -107,6 +115,18 @@ internal open class FakeSharedPreferences : SharedPreferences {
         }
 
         override fun commit(): Boolean {
+            write()
+            disk = LinkedHashMap(values)
+            onWrite()
+            return true
+        }
+
+        override fun apply() {
+            write()
+            onWrite()
+        }
+
+        private fun write() {
             if (clearAll) values.clear()
             removals.forEach { values.remove(it) }
             // A null value is a removal in the real implementation too, not a stored null.
@@ -116,12 +136,6 @@ internal open class FakeSharedPreferences : SharedPreferences {
             pending.clear()
             removals.clear()
             clearAll = false
-            onWrite()
-            return true
-        }
-
-        override fun apply() {
-            commit()
         }
 
         private fun stage(

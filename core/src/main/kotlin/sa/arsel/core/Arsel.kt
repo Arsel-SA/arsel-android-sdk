@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import androidx.activity.result.ActivityResultLauncher
+import sa.arsel.core.inbox.ArselInbox
 import sa.arsel.core.internal.Diagnostics
 import sa.arsel.core.internal.EventBodies
 import sa.arsel.core.internal.Identifiers
@@ -50,6 +51,10 @@ public object Arsel {
 
     @JvmStatic
     public var fcmBridge: FcmBridge? = null
+
+    /** The messages saved for the person using this phone. Never null: empty before [initialize]. */
+    @JvmField
+    public val inbox: ArselInbox = ArselInbox()
 
     /**
      * Why the SDK refused to start, or null. See [initialize].
@@ -161,6 +166,7 @@ public object Arsel {
             Registry.state.setAssertedIdentity(externalId = id, email = mail, phoneNumber = phone)
             if (somebodyElse) {
                 Registry.inApp.clearAudience()
+                Registry.inbox.onPersonChanged()
                 Registry.controller.syncDeviceState()
             }
             // Sent immediately rather than waiting for the host's next track(): the merge is what the
@@ -287,6 +293,7 @@ public object Arsel {
         guarded {
             Registry.state.clearForLogout()
             Registry.inApp.clearAudience()
+            Registry.inbox.onPersonChanged()
             Registry.controller.syncDeviceState()
         }
 

@@ -59,7 +59,8 @@ class DeviceRecoveryTest {
         val (first, second) = backend.registrations().map { it.body }
         assertEquals(old, first.getString("installationId"))
         assertEquals(first.getString("anonymousId"), second.getString("anonymousId"))
-        assertEquals(store.installationId, backend.calls.last().body.getString("installationId"))
+        val engagement = backend.calls.single { it.path.endsWith("/engagements") }
+        assertEquals(store.installationId, engagement.body.getString("installationId"))
     }
 
     @Test
@@ -177,7 +178,8 @@ class DeviceRecoveryTest {
         Arsel.reset()
         run()
 
-        assertEquals(listOf(asked.toString()), backend.registrations().map { it.body.toString() })
+        val withoutToken = JSONObject(asked.toString()).apply { remove("deviceToken") }
+        assertEquals(listOf(asked, withoutToken).map { it.toString() }, backend.registrations().map { it.body.toString() })
         assertTrue(store.rebindPending)
     }
 
@@ -380,7 +382,7 @@ class DeviceRecoveryTest {
             pass(60_000)
         }
 
-        assertEquals(HOURS, backend.registrations().size)
+        assertEquals(HOURS, backend.tokenRegistrations().size)
         assertEquals(secret, store.deviceSecret)
         assertEquals(0, wakeUps)
         assertTrue(store.getRequests().isEmpty())
@@ -397,7 +399,7 @@ class DeviceRecoveryTest {
             assertEquals(ListenableWorker.Result.success(), drain(prefs))
             assertEquals(it + 1, backend.attempts("send"))
         }
-        assertEquals(1, backend.registrations().size)
+        assertEquals(1, backend.tokenRegistrations().size)
         assertEquals(0, backend.attempts("engagements"))
 
         backend.registrationIsRefused = false
@@ -456,7 +458,7 @@ class DeviceRecoveryTest {
 
         drain(prefs)
 
-        assertEquals(listOf("unsubscribe", "subscriptions"), sent())
+        assertEquals(listOf("unsubscribe", "subscriptions", "subscriptions"), sent())
     }
 
     @Test
@@ -485,7 +487,7 @@ class DeviceRecoveryTest {
 
             drain(prefs)
 
-            assertEquals(if (refused) listOf("subscriptions") else listOf("subscriptions", "unsubscribe"), sent())
+            assertEquals(if (refused) listOf("subscriptions", "subscriptions") else listOf("subscriptions", "unsubscribe"), sent())
         }
     }
 
@@ -591,7 +593,7 @@ class DeviceRecoveryTest {
         assertTrue(store.retryNotBeforeMs >= before + HOUR_MS)
     }
 
-    private fun sent() = backend.calls.map { it.path.substringAfterLast('/') }
+    private fun sent() = backend.calls.map { it.path }.filter { "/app-inbox/" !in it }.map { it.substringAfterLast('/') }
 
     /** The drains WorkManager would run now. */
     private fun run() =

@@ -169,10 +169,15 @@ internal class ApiClient(
                 else -> Result.PERMANENT
             }
 
-        /** A bare "Not Found" is about the device. A route that does not exist names its path instead. */
-        fun isUnknownDevice(response: Response): Boolean =
-            response.code == HTTP_NOT_FOUND &&
-                runCatching { JSONObject(response.body.orEmpty()).optString("message") }.getOrNull() == "Not Found"
+        /**
+         * A bare "Not Found" is about the device, and so is the code the inbox routes give. A route that does
+         * not exist names its path instead.
+         */
+        fun isUnknownDevice(response: Response): Boolean {
+            val body = runCatching { JSONObject(response.body.orEmpty()) }.getOrNull()
+            return response.code == HTTP_NOT_FOUND &&
+                (body?.optString("message") == "Not Found" || body?.optString("code") == "device_not_found")
+        }
 
         /**
          * RFC 7231 allows either delta-seconds or an HTTP-date; servers in the wild send both.

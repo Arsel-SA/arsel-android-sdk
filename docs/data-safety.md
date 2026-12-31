@@ -31,6 +31,14 @@ vendors, no ad networks.
 | `deviceTimezone` | `Asia/Riyadh` (IANA) | send-time localisation |
 | `deviceLocale` | `ar-SA` (BCP-47) | language selection |
 
+This goes out for every app that starts the SDK, also without push: the inbox and in-app messages need
+the registration. `deviceToken` is only there when the app has one.
+
+### With the inbox: `GET …/app-inbox/messages`, `POST …/app-inbox/actions`
+
+The `installationId`, the `anonymousId`, and for each card the person used: its id, what they did
+(`viewed`/`read`/`clicked`/`deleted`), the button and the time.
+
 ### With engagements — `POST …/push/engagements`
 
 Message id, event type (`delivered`/`displayed`/`suppressed`/`opened`/`clicked`/`dismissed`),
@@ -52,7 +60,9 @@ losing it.
 | session boundaries | |
 | the durable request queue | events and engagements awaiting delivery |
 
-`reset()` rotates the anonymous id and clears the identifiers. Uninstalling clears everything.
+The inbox (the last list, and actions awaiting delivery) is a file of its own in the app's no-backup folder.
+
+`reset()` rotates the anonymous id, clears the identifiers and deletes the inbox. Uninstalling clears everything.
 
 ## What it does **not** collect
 

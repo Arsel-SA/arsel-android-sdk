@@ -1,5 +1,6 @@
 package sa.arsel.core.state
 
+import kotlinx.coroutines.flow.MutableStateFlow
 import sa.arsel.core.model.DeviceSnapshot
 import sa.arsel.core.store.ArselStore
 import java.security.MessageDigest
@@ -63,12 +64,17 @@ internal class StateManager(private val store: ArselStore) {
             store.deviceSecret = value
         }
 
-    @Volatile
-    var pushToken: String? = store.pushToken
+    val pushTokens = MutableStateFlow(store.pushToken)
+
+    var pushToken: String?
+        get() = pushTokens.value
         set(value) {
-            field = value
             store.pushToken = value
+            pushTokens.value = value
         }
+
+    /** See [ArselStore.registeredWithoutToken]. */
+    val registeredWithoutToken: Boolean get() = store.registeredWithoutToken
 
     /**
      * Fingerprint of the device facts the backend currently knows about.
@@ -92,15 +98,16 @@ internal class StateManager(private val store: ArselStore) {
     }
 
     fun hasReportedCurrentState(device: DeviceSnapshot): Boolean =
-        pushToken != null && !store.rebindPending && store.lastRegisteredHash == currentDeviceHash(device)
+        store.isPersonRegistered && store.lastRegisteredHash == currentDeviceHash(device)
 
     /**
      * Whether the next report must be a registration rather than a state report. Only registration
      * carries the anonymous id that binds the subscription to a contact, and [clearForLogout] drops
      * the hash — so a logged-out device reported through state would stay bound to the previous
-     * person and keep receiving their pushes.
+     * person and keep receiving their pushes. A first push token needs one too.
      */
-    fun needsRegistration(): Boolean = store.usableSecret == null || store.lastRegisteredHash == null || store.rebindPending
+    fun needsRegistration(): Boolean =
+        store.needsDevice || store.lastRegisteredHash == null || (pushToken != null && store.registeredWithoutToken)
 
     /**
      * Whether a registration may go out now. One that only asks for another secret is limited to one an

@@ -16,6 +16,8 @@ All under the configured `baseUrl`. Every request carries `X-Arsel-SDK: android/
 | `POST /api/v1/orgs/{clientKey}/push/subscriptions/state` | `X-Arsel-Device-Auth` |
 | `POST /api/v1/orgs/{clientKey}/push/subscriptions/unsubscribe` | `X-Arsel-Device-Auth` |
 | `POST /api/v1/orgs/{clientKey}/push/engagements` | `X-Arsel-Device-Auth` |
+| `GET /api/v1/orgs/{clientKey}/app-inbox/messages` | `X-Arsel-Device-Auth` |
+| `POST /api/v1/orgs/{clientKey}/app-inbox/actions` | `X-Arsel-Device-Auth` |
 
 `{clientKey}` is the org's publishable `pub_…` key — the same value passed to `ArselConfig`.
 
@@ -24,7 +26,9 @@ All under the configured `baseUrl`. Every request carries `X-Arsel-SDK: android/
 `POST …/push/subscriptions` sends:
 
 - `installationId` — the SDK's stable per-install id (survives FCM token rotation)
-- `deviceToken` — the FCM registration token
+- `deviceToken` — the FCM registration token. Left out when the app has none, or when the server answers
+  `404` because push is switched off: the device then registers for the inbox and in-app messages, and the
+  token is reported later
 - `platform: "android"` and `vendor: "fcm"` — device family vs transport; an iOS row may carry
   either an FCM or an APNs token, which is why these are separate fields
 - `anonymousId` — the device→contact binding, resolved server-side through the same identifier
@@ -44,6 +48,20 @@ by itself, and gets a new installation id if the server gives no secret for the 
 `arsel.session_start` / `arsel.session_end` (the `arsel.` name prefix is reserved). Each send
 carries an `Idempotency-Key` header — the queued request's persisted id, identical across retries (24-hour server window) — so a
 retry after a lost acknowledgement cannot double-count.
+
+## Inbox
+
+`GET …/app-inbox/messages?installationId=…&types=basic` answers `{ version, ttlSeconds, serverTime,
+messages: [ … ] }`. The SDK sends the last `version` as `If-None-Match` and takes `304` as "unchanged". It
+does not ask again by itself before `ttlSeconds` is over. `campaignId` on a message is optional.
+
+`POST …/app-inbox/actions` takes `{ installationId, sentAt, types, actions: [ … ] }`, max 50 actions of
+`{ actionId, messageId, type, occurredAt, buttonId }`. `actionId` stays the same across retries.
+
+Both also send the current anonymous ID as `X-Arsel-Anonymous-ID`. It says whose list is meant and is no authentication.
+
+`404` with the code `device_not_found` makes the device register again. After a `429` the SDK waits for
+`Retry-After`.
 
 ## Inbound push payload
 
