@@ -138,7 +138,7 @@ class InboxWaitTest {
     fun `a late refusal of the old secret leaves the new one alone`() {
         // Renewed a while ago, so another registration brings no secret within the hour.
         store.startRenewal(System.currentTimeMillis())
-        backend.secrets.clear() // the server lost this phone
+        backend.secrets.clear() // the server knows no device
         val isFirst = AtomicBoolean(true)
         backend.onCall = {
             // The queue registers the phone again while the inbox still waits for its answer.
@@ -165,7 +165,7 @@ class InboxWaitTest {
         assertEquals(listOf("2"), shown())
     }
 
-    /** What the docs should say: false, and the list comes by itself. */
+    /** The device is not registered yet. The list comes by itself once it is. */
     @Test
     fun `the first refresh after an install answers false and the listener gets the list`() {
         store.deviceSecret = null

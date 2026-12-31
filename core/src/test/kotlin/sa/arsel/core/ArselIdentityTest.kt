@@ -22,6 +22,9 @@ import sa.arsel.core.testing.settle
 import sa.arsel.core.testing.showApp
 import sa.arsel.core.testing.startRegistry
 import sa.arsel.core.testing.stopRegistry
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /** Logout and a change of person through the public functions. */
 class ArselIdentityTest {
@@ -347,6 +350,32 @@ class ArselIdentityTest {
             assertTrue(store.getRequests().isEmpty())
             prefs.edit().remove(ArselStore.KEY_RENEWED_AT).remove(ArselStore.KEY_RECOVERY_AT).commit()
         }
+    }
+
+    /** A slow request must not hold the logout up: killed in that time, the app would start as the last person. */
+    @Test
+    fun `a logout is on disk when reset returns, also while a slow request runs`() {
+        Arsel.identify(externalId = "A")
+        val anonymousOfA = Registry.store.anonymousId
+        val onTheWire = CountDownLatch(1)
+        val letGo = CountDownLatch(1)
+        backend.onCall = {
+            onTheWire.countDown()
+            letGo.await(10, TimeUnit.SECONDS)
+        }
+        val slow = thread { drain(prefs) }
+        assertTrue(onTheWire.await(10, TimeUnit.SECONDS))
+
+        Arsel.reset()
+        val restarted = ArselStore(prefs.afterKill())
+        val wasStillRunning = slow.isAlive
+        letGo.countDown()
+        slow.join()
+
+        assertTrue(wasStillRunning)
+        assertNull(restarted.externalId)
+        assertTrue(restarted.rebindPending)
+        assertNotEquals(anonymousOfA, restarted.anonymousId)
     }
 
     /** Killed after the next person registered, the app would send what is still there under their registration. */

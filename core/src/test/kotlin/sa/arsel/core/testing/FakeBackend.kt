@@ -133,7 +133,7 @@ internal class FakeBackend : AutoCloseable {
             call.path == "/v1/events/send" -> 202 to "{}"
             call.path.endsWith("/push/subscriptions") && registrationIsDown -> 500 to "{}"
             call.path.endsWith("/push/subscriptions") &&
-                // An older server looks at push first, so it answers this without a token too.
+                // Where a token is required, one without it is refused too.
                 (registrationIsRefused || pushIsOff && (tokenIsRequired || call.body.has("deviceToken"))) -> NOT_FOUND
             call.path.endsWith("/push/subscriptions") && tokenIsRequired && !call.body.has("deviceToken") -> 400 to "{}"
             call.path.endsWith("/push/subscriptions") -> {

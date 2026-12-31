@@ -354,13 +354,20 @@ internal class ArselStore(private val prefs: SharedPreferences) {
             prefs.edit().putString(KEY_UNCONFIRMED_RENEWAL, v).commit()
         }
 
+    /** The installation this device was before, until its push token is registered again. */
+    var tokenHolder: String?
+        get() = prefs.getString(KEY_TOKEN_HOLDER, null)
+        set(v) = prefs.edit().putString(KEY_TOKEN_HOLDER, v).apply()
+
     /** The new installation, once the server has it. */
     fun adoptInstallation(
         id: String,
         secret: String?,
+        hasToken: Boolean,
     ): Unit =
         synchronized(installationLock) {
             prefs.edit()
+                .apply { if (!hasToken) putString(KEY_TOKEN_HOLDER, tokenHolder ?: installationId) }
                 .putString(KEY_INSTALLATION_ID, id)
                 .putString(KEY_DEVICE_SECRET, secret)
                 .remove(KEY_SECRET_REFUSED)
@@ -635,6 +642,7 @@ internal class ArselStore(private val prefs: SharedPreferences) {
                     .remove(KEY_RECOVERY_AT)
                     .remove(KEY_RENEWED_AT)
                     .remove(KEY_UNCONFIRMED_RENEWAL)
+                    .remove(KEY_TOKEN_HOLDER)
                     .remove(KEY_DEVICE_NOT_BEFORE)
                     .remove(KEY_SUBSCRIPTION_ID)
                     .remove(KEY_SUBSCRIPTION_STATUS)
@@ -702,6 +710,7 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         const val KEY_RECOVERY_AT = "recovery_at"
         const val KEY_RENEWED_AT = "renewed_at"
         const val KEY_UNCONFIRMED_RENEWAL = "unconfirmed_renewal"
+        const val KEY_TOKEN_HOLDER = "token_holder"
         const val KEY_DEVICE_NOT_BEFORE = "device_not_before"
         const val KEY_SUBSCRIPTION_ID = "subscription_id"
         const val KEY_SUBSCRIPTION_STATUS = "subscription_status"

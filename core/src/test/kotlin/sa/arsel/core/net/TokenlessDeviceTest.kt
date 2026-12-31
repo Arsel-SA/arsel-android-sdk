@@ -5,11 +5,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import sa.arsel.core.Arsel
 import sa.arsel.core.Registry
+import sa.arsel.core.model.AuthMode
 import sa.arsel.core.model.QueuedRequest
 import sa.arsel.core.store.ArselStore
 import sa.arsel.core.testing.FakeBackend
@@ -61,7 +65,7 @@ class TokenlessDeviceTest {
         assertEquals("nothing left to say", 2, backend.registrations().size)
     }
 
-    /** A server from before the inbox answers 400, and the phone must not ask it without end. */
+    /** A server that needs a token answers 400, and must not be asked without end. */
     @Test
     fun `an older server is asked a few times per opening by a phone without a token`() {
         backend.tokenIsRequired = true
@@ -122,6 +126,100 @@ class TokenlessDeviceTest {
     }
 
     @Test
+    fun `a registration without a token that is refused for now is tried again after that wait`() {
+        backend.pushIsOff = true
+        backend.refuses = { if (it.path.endsWith("/push/subscriptions") && !it.body.has("deviceToken")) 429 else null }
+        backend.retryAfterSeconds = { 60 }
+        Arsel.setPushToken("fcm-1")
+        run()
+        assertNull(store.deviceSecret)
+
+        backend.refuses = { null }
+        pass(91_000)
+        run()
+
+        assertEquals("secret-of-${store.installationId}", store.deviceSecret)
+    }
+
+    @Test
+    fun `a logout during a registration without a token does not make the next person wait`() {
+        backend.pushIsOff = true
+        var isOut = false
+        backend.onCall = {
+            if (!isOut && it.path.endsWith("/push/subscriptions") && !it.body.has("deviceToken")) {
+                isOut = true
+                Arsel.reset()
+                settle()
+            }
+        }
+        Arsel.reset()
+        Arsel.setPushToken("fcm-1")
+        run()
+
+        assertTrue(isOut)
+        assertFalse(store.rebindPending)
+        assertEquals(store.anonymousId, store.registeredPerson)
+    }
+
+    @Test
+    fun `a refused registration that names nobody waits too`() {
+        backend.pushIsOff = true
+        val body = """{"installationId":"${store.installationId}","deviceToken":"fcm-1"}"""
+        store.addRequest(QueuedRequest("r1", "/api/v1/orgs/pub_x/push/subscriptions", body, "register", AuthMode.NONE, now()))
+        run()
+
+        assertEquals("with the token and without it, once", 2, backend.registrations().size)
+        assertTrue(store.deviceNotBeforeMs > now())
+    }
+
+    @Test
+    fun `a new installation the server has not taken yet goes on without the token once push is off`() {
+        Arsel.setPushToken("fcm-1")
+        run()
+        val old = store.installationId
+        store.deviceSecret = null
+        backend.refuses = { if (it.body.optString("installationId") != old) 500 else null }
+        Registry.controller.syncDeviceState()
+        run()
+        val asked = backend.registrations().last().body.getString("installationId")
+        assertNotEquals(old, asked)
+
+        backend.refuses = { null }
+        backend.pushIsOff = true
+        pass(2 * 3_600_000)
+        Registry.controller.syncDeviceState()
+        run()
+
+        assertEquals(asked, store.installationId)
+        assertEquals("secret-of-$asked", store.deviceSecret)
+        assertNull(store.unconfirmedRenewal)
+    }
+
+    @Test
+    fun `a logout while push is off leaves the next person registered once push is back`() {
+        Arsel.setPushToken("fcm-1")
+        run()
+        val old = store.installationId
+        backend.pushIsOff = true
+        store.deviceSecret = null
+        Registry.controller.syncDeviceState()
+        run()
+        assertNotEquals(old, store.installationId)
+        Arsel.reset()
+        run()
+
+        backend.pushIsOff = false
+        backend.calls.clear()
+        openEveryHour(days = 1)
+
+        val sent = backend.registrations().map { it.body }
+        assertEquals(listOf(old, store.installationId), sent.map { it.getString("installationId") })
+        assertEquals(listOf(false, true), sent.map { it.has("deviceToken") })
+        assertEquals(setOf(store.anonymousId), sent.map { it.getString("anonymousId") }.toSet())
+        assertNull(store.tokenHolder)
+    }
+
+    @Test
     fun `with push switched off a lost secret is replaced`() {
         backend.pushIsOff = true
         Arsel.setPushToken("fcm-1")
@@ -135,7 +233,7 @@ class TokenlessDeviceTest {
         assertEquals(ArselStore.STATUS_REVOKED, store.subscriptionStatus)
     }
 
-    /** The server keeps the inbox under the anonymous id of a registration, which an earlier version may never have sent. */
+    /** An earlier version may never have registered the current anonymous id. */
     @Test
     fun `updated from an older SDK the phone registers once before it opens the inbox`() {
         listOf(false, true).forEach { pushIsOff ->
@@ -224,6 +322,8 @@ class TokenlessDeviceTest {
         }
         assertEquals(listOf("fcm-1"), backend.registrations().map { it.body.optString("deviceToken") })
     }
+
+    private fun now() = System.currentTimeMillis()
 
     private fun deviceCalls() = backend.calls.filter { it.path.contains("/push/") }.map { it.path.substringAfterLast('/') }
 

@@ -383,7 +383,7 @@ internal class InboxEngine(
             val isThrottled = res.code == HTTP_TOO_MANY_REQUESTS
             val next =
                 when {
-                    // The server's number is another one for every phone. One of our own would bring them back together.
+                    // Random when the server names no time, so that devices do not all come back at once.
                     isThrottled -> {
                         val asked = res.retryAfterMs ?: Random.nextLong(THROTTLED_MIN_MS, THROTTLED_MAX_MS)
                         if (it.throttled > 0) maxOf(asked, minOf(it.waitMs * 2, HOUR_MS)) else asked

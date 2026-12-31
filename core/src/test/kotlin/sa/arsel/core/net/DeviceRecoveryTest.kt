@@ -59,7 +59,8 @@ class DeviceRecoveryTest {
         val (first, second) = backend.registrations().map { it.body }
         assertEquals(old, first.getString("installationId"))
         assertEquals(first.getString("anonymousId"), second.getString("anonymousId"))
-        assertEquals(store.installationId, backend.calls.last().body.getString("installationId"))
+        val engagement = backend.calls.single { it.path.endsWith("/engagements") }
+        assertEquals(store.installationId, engagement.body.getString("installationId"))
     }
 
     @Test
@@ -177,7 +178,8 @@ class DeviceRecoveryTest {
         Arsel.reset()
         run()
 
-        assertEquals(listOf(asked.toString()), backend.registrations().map { it.body.toString() })
+        val withoutToken = JSONObject(asked.toString()).apply { remove("deviceToken") }
+        assertEquals(listOf(asked, withoutToken).map { it.toString() }, backend.registrations().map { it.body.toString() })
         assertTrue(store.rebindPending)
     }
 
