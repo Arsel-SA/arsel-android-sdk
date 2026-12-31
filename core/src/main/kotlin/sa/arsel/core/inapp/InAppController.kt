@@ -1,6 +1,7 @@
 package sa.arsel.core.inapp
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -29,6 +30,8 @@ internal class InAppController(
     private val scope: CoroutineScope,
     private val log: ArselLog,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** The server does not know this device by its secret, so it has to register again. */
+    private val onSecretRefused: () -> Unit = {},
 ) {
     private val lock = Any()
     private val fetching = AtomicBoolean(false)
@@ -40,17 +43,35 @@ internal class InAppController(
     private var activeMessageId: String? = null
     private var suppressed = false
 
+    /** Goes up when the person changes. What was asked for or scheduled under an older value is thrown away. */
+    @Volatile
+    var audience = 0
+        private set
+
     /** Set once a display surface exists; absent in a host with no Activity lifecycle. */
     var presenter: ((InAppMessage) -> Unit)? = null
+
+    /** Takes a message off the screen: it was for the last person. */
+    var closeShown: (() -> Unit)? = null
 
     /** [refresh] false loads the persisted catalogue only: a background start has no one to show it to. */
     fun start(refresh: Boolean = true) {
         synchronized(lock) {
-            catalogue = InAppParser.parseCatalogue(store.inAppCatalogue, clock())
+            catalogue = InAppParser.parseCatalogue(store.inAppCatalogue, store.inAppFetchedAtMs)
             state = readState()
             readSession()
         }
         if (refresh) refresh()
+    }
+
+    /** Logout. Local only, so nothing of the last person waits for a network. */
+    fun clearAudience() {
+        synchronized(lock) {
+            audience += 1
+            catalogue = null
+            store.inAppCatalogue = null
+        }
+        closeShown?.invoke()
     }
 
     fun setSuppressed(value: Boolean) {
@@ -98,7 +119,9 @@ internal class InAppController(
             val cached = catalogue
             if (!force &&
                 cached != null &&
-                now - cached.fetchedAtMs < cached.ttlSeconds * MILLIS_PER_SECOND
+                now - cached.fetchedAtMs in 0 until cached.ttlSeconds * MILLIS_PER_SECOND &&
+                // From before the identity the server has by now.
+                cached.fetchedAtMs >= store.inAppNotBeforeMs
             ) {
                 return
             }
@@ -106,18 +129,28 @@ internal class InAppController(
         // Single-flight. The catalogue endpoint is throttled per ORG but not per device, so one
         // handset refetching in a loop can 429 every other device in the organization.
         if (!fetching.compareAndSet(false, true)) return
+        val asked = audience
         scope.launch {
             try {
-                fetchCatalogue()
+                // The end of the hold refreshes (PushSyncWorker).
+                val notBefore = store.inAppNotBeforeMs
+                if (notBefore == ArselStore.IAM_HELD) return@launch
+                delay((notBefore - clock()).coerceIn(0, ArselStore.IAM_SETTLE_MS))
+                fetchCatalogue(asked)
             } catch (t: Throwable) {
                 log.w("in-app catalogue refresh failed", t)
             } finally {
                 fetching.set(false)
+                // The refresh of the new person was turned away while this one was out.
+                if (asked != audience) refresh()
             }
         }
     }
 
-    private fun fetchCatalogue() {
+    private fun fetchCatalogue(asked: Int) {
+        // Until the new anonymous id is registered the answer would still be the last person's. The
+        // registration refreshes when it lands (PushSyncWorker).
+        if (store.rebindPending && !store.oldRegistrationServes) return
         val secret = store.deviceSecret
         val baseUrl = store.baseUrl
         // No secret means registration has not completed. Silent by design: an org that has not
@@ -132,6 +165,9 @@ internal class InAppController(
 
         val response = http.get(cataloguePath(), headers, authenticated = true)
 
+        if (response.result == ApiClient.Result.SUCCESS) store.markSecret(secret, refused = false)
+        if (ApiClient.isUnknownDevice(response) && store.markSecret(secret, refused = true)) onSecretRefused()
+
         // Checked before the result: a 304 classifies as SUCCESS but carries no body, and parsing
         // one would blank the very cache the conditional request exists to preserve.
         if (response.code == ApiClient.HTTP_NOT_MODIFIED) {
@@ -140,6 +176,7 @@ internal class InAppController(
                     catalogue?.let {
                         InAppCatalogue(it.version, it.ttlSeconds, clock(), it.messages)
                     }
+                store.inAppFetchedAtMs = clock()
             }
             return
         }
@@ -147,10 +184,12 @@ internal class InAppController(
 
         val parsed = InAppParser.parseCatalogue(response.body, clock()) ?: return
         synchronized(lock) {
+            if (asked != audience) return
             catalogue = parsed
             pruneState(parsed, clock())
+            store.inAppCatalogue = response.body
+            store.inAppFetchedAtMs = parsed.fetchedAtMs
         }
-        store.inAppCatalogue = response.body
         persistState()
     }
 

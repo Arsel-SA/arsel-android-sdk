@@ -1,6 +1,7 @@
 package sa.arsel.core.testing
 
 import android.content.SharedPreferences
+import java.util.Collections
 
 /**
  * In-memory [SharedPreferences] so the real [sa.arsel.core.store.ArselStore] can be exercised
@@ -11,8 +12,12 @@ import android.content.SharedPreferences
  * simplification that matters to these tests: what the store relies on is that a flushed write is
  * visible to the next read, which holds either way.
  */
-internal class FakeSharedPreferences : SharedPreferences {
-    private val values = linkedMapOf<String, Any?>()
+internal open class FakeSharedPreferences : SharedPreferences {
+    /** Synchronized, as the real one is: the app and the worker share a file from different threads. */
+    private val values = Collections.synchronizedMap(linkedMapOf<String, Any?>())
+
+    /** Runs after every write, which is where a process may die. */
+    var onWrite: () -> Unit = {}
 
     override fun getAll(): MutableMap<String, *> = LinkedHashMap(values)
 
@@ -111,6 +116,7 @@ internal class FakeSharedPreferences : SharedPreferences {
             pending.clear()
             removals.clear()
             clearAll = false
+            onWrite()
             return true
         }
 

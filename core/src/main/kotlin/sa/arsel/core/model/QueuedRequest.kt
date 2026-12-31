@@ -40,6 +40,12 @@ internal data class QueuedRequest(
     /** Whether a 401/403/404 means "this credential is dead" rather than "this route is wrong". */
     val requiresDeviceAuth: Boolean get() = authMode == AuthMode.DEVICE
 
+    /**
+     * A registration or an opt-out, which wait for as long as it takes: lost, the device would stay with
+     * the last person, or go on receiving pushes.
+     */
+    val mustArrive: Boolean get() = authMode == AuthMode.NONE || dedupeKey == DEDUPE_UNSUBSCRIBE
+
     fun toJson(): JSONObject =
         JSONObject()
             .put(FIELD_ID, id)
@@ -51,6 +57,7 @@ internal data class QueuedRequest(
             .put(FIELD_COMMIT_HASH, commitHash ?: JSONObject.NULL)
 
     companion object {
+        const val DEDUPE_UNSUBSCRIBE = "unsubscribe"
         private const val FIELD_ID = "id"
         private const val FIELD_PATH = "path"
         private const val FIELD_BODY = "body"

@@ -1,5 +1,6 @@
 package sa.arsel.core.net
 
+import org.json.JSONObject
 import sa.arsel.core.BuildConfig
 import sa.arsel.core.log.ArselLog
 import java.io.BufferedReader
@@ -68,9 +69,9 @@ internal class ApiClient(
             val result = classify(code, authenticated)
             val body =
                 if (result == Result.SUCCESS) {
-                    readBounded(conn.inputStream)
+                    readWhole(conn.inputStream)
                 } else {
-                    readBounded(conn.errorStream)
+                    readStart(conn.errorStream)
                 }
             if (result != Result.SUCCESS) {
                 log.w("POST $path -> $code ($result)${body?.take(ERROR_SNIPPET_CHARS)?.let { "; $it" }.orEmpty()}")
@@ -115,8 +116,8 @@ internal class ApiClient(
             val body =
                 when {
                     code == HTTP_NOT_MODIFIED -> null
-                    result == Result.SUCCESS -> readBounded(conn.inputStream)
-                    else -> readBounded(conn.errorStream)
+                    result == Result.SUCCESS -> readWhole(conn.inputStream)
+                    else -> readStart(conn.errorStream)
                 }
             if (result != Result.SUCCESS) {
                 log.w("GET $path -> $code ($result)${body?.take(ERROR_SNIPPET_CHARS)?.let { "; $it" }.orEmpty()}")
@@ -130,10 +131,14 @@ internal class ApiClient(
         }
     }
 
-    private fun readBounded(stream: InputStream?): String? =
-        runCatching {
-            stream?.bufferedReader()?.use(BufferedReader::readText)?.take(MAX_BODY_CHARS)
-        }.getOrNull()
+    /** Whole or not at all: a cut JSON document parses as nothing. */
+    private fun readWhole(stream: InputStream?): String? = readText(stream)?.takeIf { it.length <= MAX_BODY_CHARS }
+
+    /** An error page is only logged, and searched for what was refused. */
+    private fun readStart(stream: InputStream?): String? = readText(stream)?.take(MAX_ERROR_CHARS)
+
+    private fun readText(stream: InputStream?): String? =
+        runCatching { stream?.bufferedReader()?.use(BufferedReader::readText) }.getOrNull()
 
     companion object {
         /**
@@ -153,9 +158,8 @@ internal class ApiClient(
                 code == HTTP_NOT_MODIFIED -> Result.SUCCESS
                 code == HTTP_TIMEOUT || code == HTTP_TOO_MANY_REQUESTS ||
                     code in HTTP_SERVER_ERROR_MIN..HTTP_SERVER_ERROR_MAX -> Result.RETRYABLE
-                // On an authed route these all mean the same thing behind the backend's deliberately
-                // opaque 404: this secret is no longer accepted. Re-registering mints a new one;
-                // retrying with the old one never succeeds.
+                // On an authed route: refused as this device, or the route does not exist.
+                // [isUnknownDevice] tells the two apart.
                 authenticated && (code == HTTP_UNAUTHORIZED || code == HTTP_FORBIDDEN || code == HTTP_NOT_FOUND) ->
                     Result.REAUTH
                 // Registration answers a bare 404 for an unknown push key *and* for an org whose push
@@ -164,6 +168,11 @@ internal class ApiClient(
                 code == HTTP_NOT_FOUND -> Result.RETRYABLE
                 else -> Result.PERMANENT
             }
+
+        /** A bare "Not Found" is about the device. A route that does not exist names its path instead. */
+        fun isUnknownDevice(response: Response): Boolean =
+            response.code == HTTP_NOT_FOUND &&
+                runCatching { JSONObject(response.body.orEmpty()).optString("message") }.getOrNull() == "Not Found"
 
         /**
          * RFC 7231 allows either delta-seconds or an HTTP-date; servers in the wild send both.
@@ -196,7 +205,8 @@ internal class ApiClient(
         private const val HEADER_RETRY_AFTER = "Retry-After"
         private const val HTTP_DATE_FORMAT = "EEE, dd MMM yyyy HH:mm:ss zzz"
         private const val MILLIS_PER_SECOND = 1000L
-        private const val MAX_BODY_CHARS = 4096
+        private const val MAX_BODY_CHARS = 2_000_000
+        private const val MAX_ERROR_CHARS = 4096
         private const val ERROR_SNIPPET_CHARS = 200
 
         /** Public: the catalogue fetch branches on it before reading a body. */
@@ -206,7 +216,7 @@ internal class ApiClient(
         private const val HTTP_SUCCESS_MAX = 299
         private const val HTTP_UNAUTHORIZED = 401
         private const val HTTP_FORBIDDEN = 403
-        private const val HTTP_NOT_FOUND = 404
+        const val HTTP_NOT_FOUND = 404
         private const val HTTP_TIMEOUT = 408
         private const val HTTP_TOO_MANY_REQUESTS = 429
         private const val HTTP_SERVER_ERROR_MIN = 500

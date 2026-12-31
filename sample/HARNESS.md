@@ -148,7 +148,7 @@ never be compiled into an APK.** Do not "fix" that by adding a secret-key call h
 
 | Symptom | Actually |
 | --- | --- |
-| `reset()` leaves the device receiving the old contact's campaigns | `reset()` rotates the identity for *future* events; it does not unbind the existing push subscription. Use `optOut()` when the user asks to stop entirely. |
+| The old contact's campaigns still arrive right after `reset()` | The device moves to the new anonymous id once it has registered again, which needs a connection. Use `optOut()` when the user asks to stop entirely. |
 | After `optOut()`, register returns but nothing arrives | Correct. Opt-out is durable and is never resurrected by registration. |
 | Engagements accepted (`202`) but no analytics rows | An engagement with no base `sent` record is parked, not counted. |
 | Engagement counts appear, attributed revenue is zero | The org's push app has no signing secret, so `arsel_sig` cannot be verified and only `valid` signatures count for attribution. |

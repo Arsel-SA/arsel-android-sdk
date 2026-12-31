@@ -11,6 +11,7 @@ import android.os.Looper
 import android.text.InputType
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.ArrayAdapter
@@ -80,16 +81,33 @@ internal class InAppPresenter(
 ) {
     private val main = Handler(Looper.getMainLooper())
 
-    fun present(message: InAppMessage) {
-        val delayMs = message.delaySeconds * MILLIS_PER_SECOND
-        if (delayMs <= 0L) {
-            main.post { show(message) }
-            return
-        }
-        main.postDelayed({ show(message) }, delayMs)
+    /** Main thread only. Takes the message on screen down, without reporting that somebody dismissed it. */
+    private var closeShown: (() -> Unit)? = null
+
+    /** The person changed. */
+    fun closeForNextPerson() {
+        main.post { closeShown?.invoke() }
     }
 
-    private fun show(message: InAppMessage) {
+    fun present(message: InAppMessage) {
+        val audience = controller.audience
+        val delayMs = message.delaySeconds * MILLIS_PER_SECOND
+        if (delayMs <= 0L) {
+            main.post { show(message, audience) }
+            return
+        }
+        main.postDelayed({ show(message, audience) }, delayMs)
+    }
+
+    private fun show(
+        message: InAppMessage,
+        audience: Int,
+    ) {
+        // Chosen for somebody who logged out during the delay.
+        if (audience != controller.audience) {
+            controller.releaseActive()
+            return
+        }
         val activity = activityProvider()
         // Backgrounded during the delay window, or a host with no Activity at all. Abandoned
         // silently: no beacon and no counter, because a message nobody saw is not an impression
@@ -142,6 +160,7 @@ internal class InAppPresenter(
         val close = { reportDismiss: Boolean ->
             if (!closed) {
                 closed = true
+                closeShown = null
                 runCatching { root.removeView(overlay) }
                 controller.releaseActive()
                 if (reportDismiss) {
@@ -186,6 +205,17 @@ internal class InAppPresenter(
         }
 
         root.addView(overlay, FrameLayout.LayoutParams(MATCH, MATCH))
+        closeShown = { close(false) }
+        // Its Activity may be destroyed with the message still open, and must not be kept alive from here.
+        overlay.addOnAttachStateChangeListener(
+            object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) = Unit
+
+                override fun onViewDetachedFromWindow(v: View) {
+                    closeShown = null
+                }
+            },
+        )
         // Reported once the view is actually attached, never at build time.
         overlay.post { controller.recordImpression(message, message.triggerEventName) }
     }
