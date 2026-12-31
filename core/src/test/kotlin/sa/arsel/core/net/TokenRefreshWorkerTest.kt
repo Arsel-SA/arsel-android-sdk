@@ -44,7 +44,7 @@ class TokenRefreshWorkerTest {
             assertEquals(1, asked)
             assertFalse(work.isCompleted)
 
-            TokenRefreshWorker.tokens.emit(Unit)
+            TokenRefreshWorker.tokens.emit(false)
             runCurrent()
 
             assertTrue(work.isCompleted)

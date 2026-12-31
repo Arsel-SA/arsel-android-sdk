@@ -12,7 +12,7 @@ version: additive changes ship as minor releases, and anything breaking waits fo
 
 ### Behaviour changes
 
-No public function changed, so existing code builds as it is.
+Existing code builds as it is: only `setPushToken` changed, with a new optional parameter.
 
 - **`identify()` with a different `externalId` does a `reset()` first.** The anonymous id changes and the
   stored email and phone number are dropped. Pass them again if they still apply. The open session ends
@@ -43,6 +43,11 @@ To upgrade, update the dependency. Then check the points above.
 - **The push token is checked about once a week, even if nobody opens the app.** Google can drop the token
   of a phone that is still in use. A small WorkManager job asks for it and reports one that changed. It opens
   no session, fetches no in-app messages, shows nothing, and does not run without Firebase or after an opt-out.
+- **Firebase installation IDs are accepted as the push address.** An app that switches on
+  `firebase_messaging_installation_id_enabled` (Firebase Messaging 25.1.0 and later) gets those instead of
+  tokens. An app with its own messaging service passes the ID to `setPushToken(id, isInstallationId = true)`.
+  Leave the setting off until sending to such an ID has been tested with Arsel. Older Firebase versions work
+  as before.
 
 ### Fixed
 
