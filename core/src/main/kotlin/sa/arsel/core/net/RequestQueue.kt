@@ -3,9 +3,11 @@ package sa.arsel.core.net
 import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import sa.arsel.core.model.QueuedRequest
 import sa.arsel.core.store.ArselStore
@@ -48,6 +50,23 @@ internal class RequestQueue(
                 .build()
         WorkManager.getInstance(context)
             .enqueueUniqueWork(UNIQUE_WORK, ExistingWorkPolicy.APPEND_OR_REPLACE, work)
+    }
+
+    /** `KEEP`, or every app start would push the next refresh a week away. */
+    fun scheduleTokenRefresh() {
+        val work =
+            PeriodicWorkRequestBuilder<TokenRefreshWorker>(TokenRefreshWorker.INTERVAL_HOURS, TimeUnit.HOURS)
+                .setInitialDelay(TokenRefreshWorker.INTERVAL_HOURS, TimeUnit.HOURS)
+                .setConstraints(
+                    Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build(),
+                )
+                .build()
+        WorkManager.getInstance(context)
+            .enqueueUniquePeriodicWork(TokenRefreshWorker.UNIQUE_WORK, ExistingPeriodicWorkPolicy.KEEP, work)
+    }
+
+    fun cancelTokenRefresh() {
+        WorkManager.getInstance(context).cancelUniqueWork(TokenRefreshWorker.UNIQUE_WORK)
     }
 
     companion object {

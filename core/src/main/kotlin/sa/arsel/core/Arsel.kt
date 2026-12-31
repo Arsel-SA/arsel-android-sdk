@@ -10,6 +10,7 @@ import sa.arsel.core.internal.Identifiers
 import sa.arsel.core.model.ArselPushMessage
 import sa.arsel.core.model.EngagementEvent
 import sa.arsel.core.model.EngagementRecord
+import sa.arsel.core.net.TokenRefreshWorker
 import sa.arsel.core.notification.NotificationPermission
 import sa.arsel.core.notification.Notifications
 import sa.arsel.core.notification.RenderResult
@@ -57,7 +58,7 @@ public object Arsel {
     @Volatile
     private var configError: String? = null
 
-    /** Idempotent. Call once from Application.onCreate(). */
+    /** Idempotent. Call once from Application.onCreate(): Android also starts the app without an Activity. */
     @JvmStatic
     public fun initialize(
         context: Context,
@@ -77,6 +78,7 @@ public object Arsel {
             warnIfFirebaseMissing()
             Notifications.ensureDefaultChannel(Registry.appContext, config) // channel at init, not lazily
             fcmBridge?.requestCurrentToken()
+            Registry.controller.keepTokenFresh()
             Registry.controller.syncDeviceState()
         }.onFailure { Log.e(TAG, "initialize failed", it) }
     }
@@ -269,6 +271,7 @@ public object Arsel {
         guarded {
             Registry.state.pushToken = token
             Registry.controller.syncDeviceState()
+            TokenRefreshWorker.tokens.tryEmit(Unit)
         }
 
     /**

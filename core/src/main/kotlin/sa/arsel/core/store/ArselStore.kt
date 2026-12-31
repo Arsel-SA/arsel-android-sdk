@@ -532,6 +532,10 @@ internal class ArselStore(private val prefs: SharedPreferences) {
         }
     }
 
+    /** The user asked for no more push: confirmed by the server, or still on its way there. */
+    val optedOut: Boolean
+        get() = subscriptionStatus == STATUS_REVOKED || getRequests().any { it.isOptOut }
+
     // --- lifecycle ---
 
     /**

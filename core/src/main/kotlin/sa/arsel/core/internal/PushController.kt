@@ -6,6 +6,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
+import sa.arsel.core.Arsel
 import sa.arsel.core.ArselConfig
 import sa.arsel.core.log.ArselLog
 import sa.arsel.core.model.AuthMode
@@ -76,6 +77,15 @@ internal class PushController(
         }
     }
 
+    /** Keep the push token alive on a phone nobody opens the app on. Not for somebody who opted out. */
+    fun keepTokenFresh() {
+        // Also in a second process of the app, whose start says nothing about the job.
+        if (Arsel.fcmBridge == null) return
+        launchGuarded("token refresh scheduling") {
+            if (state.optedOut) queue.cancelTokenRefresh() else queue.scheduleTokenRefresh()
+        }
+    }
+
     /** Durable, non-resurrectable opt-out. */
     fun unsubscribe() {
         engagements.flushNow()
@@ -87,6 +97,7 @@ internal class PushController(
                 authMode = AuthMode.DEVICE,
             ).copy(person = state.anonymousId),
         )
+        queue.cancelTokenRefresh()
     }
 
     fun engagement(record: EngagementRecord) {
