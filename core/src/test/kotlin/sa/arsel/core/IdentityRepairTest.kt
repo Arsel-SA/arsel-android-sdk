@@ -47,7 +47,7 @@ class IdentityRepairTest {
         assertEquals("""{"m1":{"shown":2}}""", store.inAppState)
         assertNull(store.inAppCatalogue)
         assertEquals(listOf("subscriptions", "send"), sent())
-        val identify = backend.calls.last().body
+        val identify = calls.last().body
         assertEquals("arsel.identify", identify.getString("event"))
         assertEquals("Y", identify.getString("external_id"))
         assertEquals("y@example.com", identify.getString("email"))
@@ -67,7 +67,7 @@ class IdentityRepairTest {
         launch()
 
         assertEquals(repaired, store.anonymousId)
-        assertTrue(backend.calls.isEmpty())
+        assertTrue(calls.isEmpty())
     }
 
     @Test
@@ -110,12 +110,12 @@ class IdentityRepairTest {
         launch()
 
         assertEquals(listOf("subscriptions", "subscriptions", "send"), sent())
-        assertEquals("Y", backend.calls.last().body.getString("external_id"))
+        assertEquals("Y", calls.last().body.getString("external_id"))
         val (first, second) = backend.registrations().map { it.body }
         assertEquals(oldInstallation, first.getString("installationId"))
         assertEquals(store.installationId, second.getString("installationId"))
         assertNotEquals(oldInstallation, store.installationId)
-        assertEquals(setOf(store.anonymousId), backend.calls.map { it.body.optString("anonymousId", store.anonymousId) }.toSet())
+        assertEquals(setOf(store.anonymousId), calls.map { it.body.optString("anonymousId", store.anonymousId) }.toSet())
     }
 
     @Test
@@ -204,7 +204,7 @@ class IdentityRepairTest {
         launch()
 
         assertNotEquals(oldAnonymous, store.anonymousId)
-        assertEquals("Y", backend.calls.single { it.path == ArselStore.EVENTS_PATH }.body.getString("external_id"))
+        assertEquals("Y", calls.single { it.path == ArselStore.EVENTS_PATH }.body.getString("external_id"))
     }
 
     /** As an earlier version left it, with the anonymous id still from the person before. */
@@ -230,5 +230,8 @@ class IdentityRepairTest {
         settle()
     }
 
-    private fun sent() = backend.calls.map { it.path.substringAfterLast('/') }
+    /** The inbox asks for its list in the background, at any moment. */
+    private val calls get() = backend.calls.filter { "/app-inbox/" !in it.path }
+
+    private fun sent() = calls.map { it.path.substringAfterLast('/') }
 }

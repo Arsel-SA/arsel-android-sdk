@@ -81,8 +81,8 @@ class ArselIdentityTest {
         stopRegistry()
         drain(prefs)
 
-        assertEquals(listOf("subscriptions", "send"), backend.calls.map { it.path.substringAfterLast('/') })
-        assertEquals("B", backend.calls.last().body.getString("external_id"))
+        assertEquals(listOf("subscriptions", "send"), calls.map { it.path.substringAfterLast('/') })
+        assertEquals("B", calls.last().body.getString("external_id"))
         assertEquals(anonymousOfB, backend.registrations().single().body.getString("anonymousId"))
         assertFalse(store.rebindPending)
     }
@@ -139,7 +139,7 @@ class ArselIdentityTest {
             drain(prefs)
 
             assertEquals(field, listOf("subscriptions", "send"), sent())
-            assertTrue(field, backend.calls.last().body.has(field))
+            assertTrue(field, calls.last().body.has(field))
         }
     }
 
@@ -174,21 +174,21 @@ class ArselIdentityTest {
         drain(prefs)
 
         assertEquals(listOf("subscriptions", "send"), sent())
-        assertEquals("after", backend.calls.last().body.getString("event"))
+        assertEquals("after", calls.last().body.getString("event"))
     }
 
     @Test
     fun `an identify is sent though push is off or there is no token`() {
         Arsel.identify(externalId = "A")
         drain(prefs)
-        assertEquals("arsel.identify", backend.calls.last().body.getString("event"))
+        assertEquals("arsel.identify", calls.last().body.getString("event"))
 
         backend.registrationIsRefused = true
         Arsel.setPushToken("fcm-1")
         Arsel.identify(externalId = "B")
         settle()
         drain(prefs)
-        assertEquals("B", backend.calls.last().body.getString("external_id"))
+        assertEquals("B", calls.last().body.getString("external_id"))
     }
 
     @Test
@@ -235,7 +235,7 @@ class ArselIdentityTest {
     @Test
     fun `somebody who comes back gets their messages, not the ones for nobody`() {
         backend.bundle = {
-            val last = backend.calls.last { it.path.endsWith("/push/subscriptions") || it.body.has("external_id") }
+            val last = calls.last { it.path.endsWith("/push/subscriptions") || it.body.has("external_id") }
             FakeBackend.bundleOf("for-${last.body.optString("external_id").ifEmpty { "nobody" }}")
         }
         Arsel.setPushToken("fcm-1")
@@ -276,7 +276,7 @@ class ArselIdentityTest {
         assertTrue(RequestQueue.UNIQUE_WORK in work.scheduled)
         drain(prefs)
 
-        assertEquals("A", backend.calls.single { it.path == ArselStore.EVENTS_PATH }.body.getString("external_id"))
+        assertEquals("A", calls.single { it.path == ArselStore.EVENTS_PATH }.body.getString("external_id"))
         assertTrue(store.inAppNotBeforeMs < ArselStore.IAM_HELD)
     }
 
@@ -307,7 +307,7 @@ class ArselIdentityTest {
             Arsel.track("refused")
             repeat(3) { drain(prefs) }
 
-            assertEquals(why, listOf("refused", "arsel.identify"), backend.calls.mapNotNull { it.body.optString("event").ifEmpty { null } })
+            assertEquals(why, listOf("refused", "arsel.identify"), calls.mapNotNull { it.body.optString("event").ifEmpty { null } })
             assertTrue(why, store.inAppNotBeforeMs < ArselStore.IAM_HELD)
             backend.refuses = { null }
         }
@@ -325,7 +325,7 @@ class ArselIdentityTest {
 
         drain(prefs)
 
-        assertEquals("A", backend.calls.last().body.getString("external_id"))
+        assertEquals("A", calls.last().body.getString("external_id"))
     }
 
     @Test
@@ -420,7 +420,10 @@ class ArselIdentityTest {
 
     private fun diagnostics() = Arsel.diagnostics()!!
 
-    private fun sent() = backend.calls.map { it.path.substringAfterLast('/') }
+    /** The inbox asks for its list in the background, at any moment. */
+    private val calls get() = backend.calls.filter { "/app-inbox/" !in it.path }
+
+    private fun sent() = calls.map { it.path.substringAfterLast('/') }
 
     private fun launchAgain(force: Boolean = true) {
         stopRegistry()
