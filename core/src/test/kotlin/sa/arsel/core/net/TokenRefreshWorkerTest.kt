@@ -1,6 +1,7 @@
 package sa.arsel.core.net
 
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -22,6 +23,7 @@ import sa.arsel.core.testing.PrefsContext
 import sa.arsel.core.testing.settle
 import sa.arsel.core.testing.startRegistry
 import sa.arsel.core.testing.stopRegistry
+import sa.arsel.core.testing.workerParameters
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class TokenRefreshWorkerTest {
@@ -56,14 +58,6 @@ class TokenRefreshWorkerTest {
             advanceUntilIdle()
 
             assertTrue(work.isCompleted)
-        }
-
-    @Test
-    fun `does nothing without Firebase`() =
-        runTest {
-            TokenRefreshWorker.refresh(store, bridge = null)
-
-            assertEquals(0L, testScheduler.currentTime)
         }
 
     @Test
@@ -110,21 +104,39 @@ class TokenRefreshWorkerTest {
         }
     }
 
+    /** A second process of the app has no Firebase either, and must not end the job of the first. */
     @Test
-    fun `the refresh is planned at every start, and stops once Firebase is gone`() {
+    fun `a start plans the refresh, and only the job itself ends it once Firebase is gone`() {
         val work = FakeWorkManager.install()
         try {
-            for ((firebase, planned) in listOf(bridge to true, null to false)) {
+            for (firebase in listOf(bridge, null)) {
                 Arsel.fcmBridge = firebase
                 Arsel.initialize(PrefsContext(FakeSharedPreferences()), ArselConfig.Builder("pub_x", "http://127.0.0.1:1").build())
                 settle()
                 stopRegistry()
-                assertEquals(planned, TokenRefreshWorker.UNIQUE_WORK in work.scheduled)
+                assertTrue(TokenRefreshWorker.UNIQUE_WORK in work.scheduled)
             }
+
+            runBlocking { TokenRefreshWorker(PrefsContext(FakeSharedPreferences()), workerParameters()).doWork() }
+            assertFalse(TokenRefreshWorker.UNIQUE_WORK in work.scheduled)
         } finally {
             Arsel.fcmBridge = null
             stopRegistry()
             FakeWorkManager.remove()
+        }
+    }
+
+    @Test
+    fun `a start without Firebase plans nothing`() {
+        val work = FakeWorkManager.install()
+        try {
+            startRegistry(FakeSharedPreferences(), "http://127.0.0.1:1")
+            Registry.controller.keepTokenFresh()
+            settle()
+            assertFalse(TokenRefreshWorker.UNIQUE_WORK in work.scheduled)
+        } finally {
+            FakeWorkManager.remove()
+            stopRegistry()
         }
     }
 }

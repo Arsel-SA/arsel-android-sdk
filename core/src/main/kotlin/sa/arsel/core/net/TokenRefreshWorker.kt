@@ -2,6 +2,7 @@ package sa.arsel.core.net
 
 import android.content.Context
 import androidx.work.CoroutineWorker
+import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.coroutineScope
@@ -27,9 +28,15 @@ internal class TokenRefreshWorker(
     params: WorkerParameters,
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
+        val bridge = Arsel.fcmBridge
+        if (bridge == null) {
+            // The app has no Firebase any more. A start with it plans the job again.
+            WorkManager.getInstance(applicationContext).cancelUniqueWork(UNIQUE_WORK)
+            return Result.success()
+        }
         // Not initialized: the host has not started the SDK in this process, so there is nobody to
         // hand a token to. The next start asks anyway.
-        if (Registry.initialized) refresh(Registry.store, Arsel.fcmBridge)
+        if (Registry.initialized) refresh(Registry.store, bridge)
         return Result.success()
     }
 
@@ -50,9 +57,9 @@ internal class TokenRefreshWorker(
         /** Stays until the answer is in: once a worker returns, Android may end the process. */
         suspend fun refresh(
             store: ArselStore,
-            bridge: Arsel.FcmBridge?,
+            bridge: Arsel.FcmBridge,
         ) {
-            if (bridge == null || store.optedOut) return
+            if (store.optedOut) return
             withTimeoutOrNull(ANSWER_TIMEOUT_MS) {
                 coroutineScope {
                     val answer = launch(start = CoroutineStart.UNDISPATCHED) { tokens.first() }
